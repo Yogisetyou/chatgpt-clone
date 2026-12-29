@@ -23,7 +23,9 @@ public class MainActivity extends Activity {
     private LinearLayout body;
     private SharedPreferences prefs;
     private JSONArray songs;
-    private int transpose = 0, bank = 1, selectedPatch = 1, bpm = 120;\n    private long lastTapTime = 0;\n    private final boolean[] stompOn = {false,false,false};
+    private int transpose = 0, bank = 1, selectedPatch = 1, bpm = 120;
+    private long lastTapTime = 0;
+    private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
 
     @Override public void onCreate(Bundle state) {
