@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     private boolean liveScreen = false;
     private boolean songsScreen = false;
     private String onlineSearchText = "";
-    private String onlineSearchStatus = "Search online song titles and artists.";
+    private String onlineSearchStatus = "Search once for song lyrics and guitar chord charts.";
     private boolean onlineSearching = false;
     private JSONArray onlineResults = new JSONArray();
     private UsbManager usbManager;
@@ -299,10 +299,12 @@ public class MainActivity extends Activity {
         TextView add=button("+  ADD SONG",green,()->addSongDialog());
         LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2); ap.topMargin=9; body.addView(add,ap);
         LinearLayout onlineBox=column(); pad(onlineBox,12); onlineBox.setBackground(shape(panel,18));
-        TextView onlineTitle=text("DISCOVER SONGS ONLINE",11,green,true); onlineBox.addView(onlineTitle);
-        EditText onlineInput=edit("Song title or artist name",1); onlineInput.setSingleLine(true); onlineInput.setText(onlineSearchText);
+        TextView onlineTitle=text("UNIFIED CHORD + LYRICS SEARCH",11,green,true); onlineBox.addView(onlineTitle);
+        TextView onlineHint=text("One search for both: preview and save lyrics here, or open matching guitar chord charts on the web.",11,0xff9baabd,false);
+        LinearLayout.LayoutParams ohp=new LinearLayout.LayoutParams(-1,-2); ohp.topMargin=4; onlineBox.addView(onlineHint,ohp);
+        EditText onlineInput=edit("Song / artist / band name",1); onlineInput.setSingleLine(true); onlineInput.setText(onlineSearchText);
         LinearLayout.LayoutParams oip=new LinearLayout.LayoutParams(-1,-2); oip.topMargin=8; onlineBox.addView(onlineInput,oip);
-        TextView onlineGo=button(onlineSearching?"SEARCHING…":"SEARCH ONLINE",blue,()->{
+        TextView onlineGo=button(onlineSearching?"SEARCHING LYRICS…":"SEARCH CHORDS + LYRICS",blue,()->{
             String q=onlineInput.getText().toString().trim();
             if(q.isEmpty()){toast("Enter a song title or artist");return;}
             onlineSearchText=q; searchOnlineSongs(q);
@@ -319,7 +321,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.topMargin=6;onlineList.addView(item,rp);
         }
         if(onlineResults.length()>0) onlineBox.addView(onlineList);
-        TextView chordWeb=button("FIND GUITAR CHORDS ON THE WEB",green,()->openChordSearch(onlineInput.getText().toString().trim()));
+        TextView chordWeb=button("OPEN CHORD CHART RESULTS  ↗",green,()->openChordSearch(onlineInput.getText().toString().trim()));
         LinearLayout.LayoutParams cwp=new LinearLayout.LayoutParams(-1,-2);cwp.topMargin=8;onlineBox.addView(chordWeb,cwp);
         LinearLayout.LayoutParams obp=new LinearLayout.LayoutParams(-1,-2);obp.topMargin=10;body.addView(onlineBox,obp);
         TextView label=text((favoritesOnly?"FAVORITES":"OFFLINE SONGBOOK")+"  ·  "+songs.length()+" SONGS SAVED",11,green,true);
@@ -373,7 +375,7 @@ public class MainActivity extends Activity {
                     while((line=reader.readLine())!=null)json.append(line);
                     reader.close();
                     found=new JSONArray(json.toString());
-                    message=found.length()+" online result(s). Tap a song to preview or save offline.";
+                    message=found.length()+" lyric result(s). Chord charts use the web link below.";
                 } else if(code==429) message="Online search is busy. Wait a moment and try again.";
                 else message="Online catalogue unavailable (HTTP "+code+"). Try again later.";
             } catch(Exception e) {
