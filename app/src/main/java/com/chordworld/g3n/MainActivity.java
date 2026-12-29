@@ -147,7 +147,7 @@ public class MainActivity extends Activity {
                 usbDeviceLabel=(device.getProductName()==null?"USB MIDI":device.getProductName())+
                     "  ·  "+String.format(java.util.Locale.US,"%04X:%04X",device.getVendorId(),device.getProductId());
                 usbStatus="USB MIDI INTERFACE OPEN";
-                if (body!=null) showRemote();
+                if (body!=null) refreshCurrentScreen();
                 return;
             }
             if (connection!=null) connection.close();
