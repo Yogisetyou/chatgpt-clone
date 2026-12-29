@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private long lastTapTime = 0;
     private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
+    private boolean liveScreen = false;
     private UsbManager usbManager;
     private UsbDeviceConnection usbConnection;
     private UsbInterface usbMidiInterface;
@@ -74,7 +75,7 @@ public class MainActivity extends Activity {
                     UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                     if (device != null && usbConnection != null) closeUsbMidi();
                     usbStatus = "USB DEVICE DISCONNECTED"; usbDeviceLabel = "";
-                    if (body != null) showRemote();
+                    if (body != null) refreshCurrentScreen();
                 }
             }
         };
@@ -273,6 +274,7 @@ public class MainActivity extends Activity {
         e.setMinLines(lines); if(lines>1) e.setGravity(Gravity.TOP); return e;
     }
     private void showSongs() {
+        liveScreen = false;
         base("Your songbook","Add your own chord sheets and keep them offline.",0);
         EditText search=edit("Search saved songs or artists",1); search.setSingleLine(true); body.addView(search);
         LinearLayout filters=row();
@@ -330,6 +332,7 @@ public class MainActivity extends Activity {
           }).show();
     }
     private void showSongDetail() {
+        liveScreen = false;
         if(activeSong==null){showSongs();return;}
         base(activeSong.optString("title"),activeSong.optString("artist")+"  ·  OFFLINE SONG",0);
         LinearLayout controls=row();
@@ -379,6 +382,7 @@ public class MainActivity extends Activity {
     private int noteIndex(String n){String[] a={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};String[] b={"Db","Eb","Gb","Ab","Bb"};int[] bi={1,3,6,8,10};for(int i=0;i<a.length;i++)if(a[i].equals(n))return i;for(int i=0;i<b.length;i++)if(b[i].equals(n))return bi[i];return -1;}
     private void renderSong(){showSongDetail();}
     private void showRemote() {
+        liveScreen = false;
         base("G3n Remote","USB MIDI · Zoom SysEx handshake and live pedal status.",1);
         int statusColor=usbConnection!=null?green:0xffffbd69;
         TextView status=text("●  "+usbStatus,12,statusColor,true); pad(status,14); status.setBackground(shape(panel,18)); body.addView(status);
@@ -423,54 +427,17 @@ public class MainActivity extends Activity {
         TextView note=text("This build sends the Zoom editor handshake and reads pedal storage information/current patch when the device replies. Patch switching and live stomp editing are not enabled until confirmed on your physical G3n.",12,0xff9baabd,false);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=20;body.addView(note,np);
     }
-    private void toggleStomp(int index){stompOn[index]=!stompOn[index];showRemote();}
-    private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;showRemote();}
-    private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();showRemote();}
+    private void refreshCurrentScreen(){if(liveScreen)showLive();else showRemote();}
+    private void toggleStomp(int index){stompOn[index]=!stompOn[index];refreshCurrentScreen();}
+    private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;refreshCurrentScreen();}
+    private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();refreshCurrentScreen();}
     private void showLive() {
+        liveScreen = true;
         base("Live session","SONGBOOK + ZOOM G3n CONTROLS · ONE SCREEN",2);
         ScrollView page=new ScrollView(this);
         LinearLayout content=column();
         page.addView(content);
         body.addView(page,new LinearLayout.LayoutParams(-1,-1));
-
-        content.addView(text("NOW PLAYING  /  CHORD SHEET",11,green,true));
-        if(songs.length()==0) {
-            TextView empty=text("Your songbook is empty. Add a song in SONGS to show its chords here.",13,0xff9baabd,false);
-            pad(empty,14); empty.setBackground(shape(panel,16));
-            LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2); ep.topMargin=8; content.addView(empty,ep);
-        } else {
-            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-            int selectedIndex=0;
-            for(int i=0;i<songs.length();i++) {
-                JSONObject item=songs.optJSONObject(i);
-                labels.add((item==null?"Untitled":item.optString("title","Untitled"))+"  ·  "+(item==null?"":item.optString("artist")));
-                if(activeSong!=null && item==activeSong) selectedIndex=i;
-            }
-            if(activeSong==null) activeSong=songs.optJSONObject(selectedIndex);
-            Spinner picker=new Spinner(this);
-            ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels);
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            picker.setAdapter(adapter); picker.setSelection(selectedIndex); picker.setBackground(shape(panel,14));
-            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2); pp.topMargin=8; content.addView(picker,pp);
-            picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-                public void onNothingSelected(android.widget.AdapterView<?> parent){}
-                public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){
-                    JSONObject chosen=songs.optJSONObject(position);
-                    if(chosen!=activeSong){activeSong=chosen;transpose=0;showLive();}
-                }
-            });
-            if(activeSong!=null) {
-                LinearLayout trans=row();
-                trans.addView(button("−",blue,()->{transpose--;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
-                TextView key=text("TRANSPOSE  "+(transpose>0?"+":"")+transpose,11,green,true); key.setGravity(Gravity.CENTER);
-                trans.addView(key,new LinearLayout.LayoutParams(0,-2,2));
-                trans.addView(button("+",green,()->{transpose++;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
-                LinearLayout.LayoutParams trp=new LinearLayout.LayoutParams(-1,-2); trp.topMargin=8; content.addView(trans,trp);
-                TextView lyrics=text("",16,Color.WHITE,false); lyrics.setLineSpacing(4,1.05f); pad(lyrics,14); lyrics.setBackground(shape(panel,16));
-                lyrics.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
-                LinearLayout.LayoutParams lyricp=new LinearLayout.LayoutParams(-1,-2); lyricp.topMargin=8; content.addView(lyrics,lyricp);
-            }
-        }
 
         TextView pedalHead=text("ZOOM G3n  /  PEDAL CONTROL",11,green,true);
         LinearLayout.LayoutParams gh=new LinearLayout.LayoutParams(-1,-2); gh.topMargin=18; content.addView(pedalHead,gh);
@@ -526,6 +493,47 @@ public class MainActivity extends Activity {
         content.addView(fsRow);
         TextView disclaimer=text("Bank, BPM and stomp indicators are currently local UI controls. Physical G3n patch switching and stomp MIDI commands still need protocol verification on the pedal.",10,0xff9baabd,false);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=12;np.bottomMargin=18;content.addView(disclaimer,np);
+
+        content.addView(text("NOW PLAYING  /  CHORD SHEET",11,green,true));
+        if(songs.length()==0) {
+            TextView empty=text("Your songbook is empty. Add a song in SONGS to show its chords here.",13,0xff9baabd,false);
+            pad(empty,14); empty.setBackground(shape(panel,16));
+            LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2); ep.topMargin=8; content.addView(empty,ep);
+        } else {
+            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+            int selectedIndex=0;
+            for(int i=0;i<songs.length();i++) {
+                JSONObject item=songs.optJSONObject(i);
+                labels.add((item==null?"Untitled":item.optString("title","Untitled"))+"  ·  "+(item==null?"":item.optString("artist")));
+                if(activeSong!=null && item==activeSong) selectedIndex=i;
+            }
+            if(activeSong==null) activeSong=songs.optJSONObject(selectedIndex);
+            Spinner picker=new Spinner(this);
+            ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            picker.setAdapter(adapter); picker.setSelection(selectedIndex); picker.setBackground(shape(panel,14));
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2); pp.topMargin=8; content.addView(picker,pp);
+            picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                public void onNothingSelected(android.widget.AdapterView<?> parent){}
+                public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){
+                    JSONObject chosen=songs.optJSONObject(position);
+                    if(chosen!=activeSong){activeSong=chosen;transpose=0;showLive();}
+                }
+            });
+            if(activeSong!=null) {
+                LinearLayout trans=row();
+                trans.addView(button("−",blue,()->{transpose--;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+                TextView key=text("TRANSPOSE  "+(transpose>0?"+":"")+transpose,11,green,true); key.setGravity(Gravity.CENTER);
+                trans.addView(key,new LinearLayout.LayoutParams(0,-2,2));
+                trans.addView(button("+",green,()->{transpose++;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout.LayoutParams trp=new LinearLayout.LayoutParams(-1,-2); trp.topMargin=8; content.addView(trans,trp);
+                TextView lyrics=text("",16,Color.WHITE,false); lyrics.setLineSpacing(4,1.05f); pad(lyrics,14); lyrics.setBackground(shape(panel,16));
+                lyrics.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
+                LinearLayout.LayoutParams lyricp=new LinearLayout.LayoutParams(-1,-2); lyricp.topMargin=8; content.addView(lyrics,lyricp);
+            }
+        }
+
+
     }
 
     private void showPerformance() {
