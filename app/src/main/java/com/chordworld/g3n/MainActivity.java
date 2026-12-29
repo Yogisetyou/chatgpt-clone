@@ -6,11 +6,6 @@ import android.os.Bundle;
 import android.app.PendingIntent;
 import android.content.*;
 import android.hardware.usb.*;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
-import android.Manifest;
-import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import java.io.ByteArrayOutputStream;
@@ -74,6 +69,7 @@ public class MainActivity extends Activity {
     private boolean tunerVisible = false;
     private volatile boolean tunerRunning = false;
     private Thread tunerThread;
+    private volatile int tunerNoteValue = 0, tunerMeterValue = 8;
     private TextView tunerNoteView, tunerFreqView, tunerCentsView;
     private final Handler tunerHandler = new Handler(Looper.getMainLooper());
     private String usbStatus = "USB MIDI SCANNING";
@@ -354,6 +350,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopTuner();
+        stopPedalTuner();
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
         super.onDestroy();
@@ -767,11 +764,11 @@ public class MainActivity extends Activity {
         TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",11,green,true);bpmView.setGravity(Gravity.CENTER);
         tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
         tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
-        tempo.addView(button(tunerVisible?"CLOSE TUNER":"TUNER",tunerVisible?green:blue,()->{
-            if(tunerVisible){tunerVisible=false;stopTuner();showLive();}
-            else if(android.os.Build.VERSION.SDK_INT>=23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
-                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},731);
-            } else {tunerVisible=true;showLive();startTuner();}
+        tempo.addView(button(tunerVisible?"CLOSE TUNER":"PEDAL TUNER",tunerVisible?green:blue,()->{
+            if(tunerVisible){stopPedalTuner();tunerVisible=false;showLive();}
+            else if(usbConnection==null||usbMidiOut==null||usbMidiIn==null){
+                toast("Sambungkan Zoom G3n lewat USB OTG dulu");
+            } else {tunerVisible=true;showLive();startPedalTuner();}
         }),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=5;body.addView(tempo,tp);
 
@@ -796,9 +793,9 @@ public class MainActivity extends Activity {
             TextView label=text("GUITAR / BASS CHROMATIC TUNER",11,green,true); label.setGravity(Gravity.CENTER); tuner.addView(label);
             tunerNoteView=text("--",54,Color.WHITE,true); tunerNoteView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=12;tuner.addView(tunerNoteView,np);
-            tunerFreqView=text("Play a string near your phone microphone",13,0xffc3cede,false); tunerFreqView.setGravity(Gravity.CENTER);
+            tunerFreqView=text("INPUT DARI TUNER PEDAL ZOOM G3n",13,0xffc3cede,false); tunerFreqView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2);fp.topMargin=6;tuner.addView(tunerFreqView,fp);
-            tunerCentsView=text("— cents",16,blue,true); tunerCentsView.setGravity(Gravity.CENTER);
+            tunerCentsView=text("PEDAL METER  ·  CENTER = 0",16,blue,true); tunerCentsView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=14;tuner.addView(tunerCentsView,cp);
             LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,0,1);up.topMargin=8;body.addView(tuner,up);
         } else {
@@ -851,59 +848,52 @@ public class MainActivity extends Activity {
         for(String host:blocked)if(u.contains(host))return true;
         return false;
     }
-    private void startTuner(){
-        if(tunerRunning)return;
+    private void startPedalTuner(){
+        if(tunerRunning||usbConnection==null)return;
+        tunerNoteValue=0;tunerMeterValue=8;
+        if(!sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x64,0x0B})){
+            tunerVisible=false;toast("Gagal mengaktifkan tuner Zoom G3n");showLive();return;
+        }
         tunerRunning=true;
         tunerThread=new Thread(()->{
-            final int rate=44100,size=4096;
-            AudioRecord recorder=null;
-            try{
-                int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
-                recorder=new AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,size*2));
-                if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("Microphone unavailable");
-                short[] samples=new short[size]; recorder.startRecording();
-                while(tunerRunning){
-                    int n=recorder.read(samples,0,samples.length);
-                    if(n<1024)continue;
-                    double sum=0;for(int i=0;i<n;i++){double v=samples[i]/32768.0;sum+=v*v;}
-                    double rms=Math.sqrt(sum/n),hz=detectPitch(samples,n,rate);
-                    if(hz>0&&rms>0.008){final double f=hz;tunerHandler.post(()->updateTunerDisplay(f));}
-                    else tunerHandler.post(()->{if(tunerNoteView!=null){tunerNoteView.setText("--");tunerFreqView.setText("Play a string near your phone microphone");tunerCentsView.setText("Listening…");}});
+            byte[] packet=new byte[64];
+            while(tunerRunning&&usbConnection!=null&&usbMidiIn!=null){
+                int n=usbConnection.bulkTransfer(usbMidiIn,packet,packet.length,100);
+                if(n<4)continue;
+                for(int p=0;p+3<n;p+=4){
+                    int cin=packet[p]&0x0F,status=packet[p+1]&0xFF;
+                    int cc=packet[p+2]&0x7F,value=packet[p+3]&0x7F;
+                    if(cin==0x0B&&(status&0xF0)==0xB0){
+                        if(cc==98)tunerNoteValue=value;
+                        else if(cc==99){
+                            tunerMeterValue=value;
+                            final int note=tunerNoteValue,meter=value-8;
+                            tunerHandler.post(()->updatePedalTunerDisplay(note,meter));
+                        }
+                    }
                 }
-            }catch(Exception e){tunerHandler.post(()->{if(tunerFreqView!=null)tunerFreqView.setText("Microphone unavailable — check permission");});}
-            finally{if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}recorder.release();}tunerRunning=false;}
-        },"ChordWorld-Tuner");
+            }
+        },"G3n-Pedal-Tuner");
         tunerThread.start();
     }
-    private void stopTuner(){tunerRunning=false;tunerThread=null;tunerNoteView=null;tunerFreqView=null;tunerCentsView=null;}
-    private double detectPitch(short[] x,int n,int sampleRate){
-        int minLag=45,maxLag=Math.min(650,n/2);double best=0;int bestLag=-1;
-        for(int lag=minLag;lag<=maxLag;lag++){
-            double corr=0,energy=0;
-            for(int i=0;i<n-lag;i++){double a=x[i],b=x[i+lag];corr+=a*b;energy+=a*a+b*b;}
-            double score=energy>0?(2.0*corr/energy):0;
-            if(score>best){best=score;bestLag=lag;}
-        }
-        if(bestLag<0||best<0.72)return -1;
-        return sampleRate/(double)bestLag;
+    private void stopPedalTuner(){
+        if(tunerRunning&&usbConnection!=null&&usbMidiOut!=null)
+            sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x64,0x0C});
+        tunerRunning=false;tunerThread=null;
+        tunerNoteView=null;tunerFreqView=null;tunerCentsView=null;
     }
-    private void updateTunerDisplay(double hz){
+    private void updatePedalTunerDisplay(int noteValue,int meter){
         if(!tunerVisible||tunerNoteView==null)return;
-        String[] names={"C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"};
-        double midi=69+12*(Math.log(hz/440.0)/Math.log(2));
-        int nearest=(int)Math.round(midi),note=((nearest%12)+12)%12,octave=nearest/12-1;
-        double cents=(midi-nearest)*100;
-        tunerNoteView.setText(names[note]+octave);
-        tunerFreqView.setText(String.format(java.util.Locale.US,"%.1f Hz",hz));
-        tunerCentsView.setText(String.format(java.util.Locale.US,"%+.0f cents  ·  %s",cents,Math.abs(cents)<5?"IN TUNE":cents<0?"TUNE UP":"TUNE DOWN"));
-        tunerCentsView.setTextColor(Math.abs(cents)<5?green:blue);
-    }
-    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
-        super.onRequestPermissionsResult(requestCode,permissions,grantResults);
-        if(requestCode==731){
-            if(grantResults.length>0&&grantResults[0]==PackageManager.PERMISSION_GRANTED){tunerVisible=true;showLive();startTuner();}
-            else toast("Microphone permission is needed for tuner");
+        String[] names={"A","A♯","B","C","C♯","D","D♯","E","F","F♯","G","G♯"};
+        if(noteValue<1||noteValue>12){
+            tunerNoteView.setText("--");
+            tunerFreqView.setText("MENUNGGU SINYAL GITAR DARI PEDAL");
+        }else{
+            tunerNoteView.setText(names[noteValue%12]);
+            tunerFreqView.setText("ZOOM G3n  ·  INPUT TUNER AKTIF");
         }
+        tunerCentsView.setText(String.format(java.util.Locale.US,"PEDAL METER  %s%d  ·  CENTER 0",meter>0?"+":"",meter));
+        tunerCentsView.setTextColor(Math.abs(meter)<=1?green:blue);
     }
 
     private void showPerformance() {
