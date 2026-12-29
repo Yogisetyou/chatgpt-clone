@@ -4,7 +4,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <application
         android:allowBackup="true"
-        android:label="ChordWorld G3n Edition"
+        android:label="ChordWorld G3n Edition"\n        android:icon="@drawable/ic_app_icon"\n        android:roundIcon="@drawable/ic_app_icon"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity
