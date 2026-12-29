@@ -358,17 +358,17 @@ public class MainActivity extends Activity {
             int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();
             if(in==null)return "";
             BufferedReader br=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8));
-            StringBuilder out=new StringBuilder();String line;while((line=br.readLine())!=null){out.append(line).append('\\n');if(out.length()>1800000)break;}
+            StringBuilder out=new StringBuilder();String line;while((line=br.readLine())!=null){out.append(line).append('\n');if(out.length()>1800000)break;}
             br.close();return code>=200&&code<300?out.toString():"";
         } catch(Exception e){return "";} finally{if(c!=null)c.disconnect();}
     }
     private String cleanWebText(String html) {
         if(html==null)return "";
         String x=html.replaceAll("(?is)<script[^>]*>.*?</script>"," ").replaceAll("(?is)<style[^>]*>.*?</style>"," ");
-        x=x.replaceAll("(?i)<br\\s*/?>","\\n").replaceAll("(?i)</p>|</div>|</li>|</tr>","\\n");
+        x=x.replaceAll("(?i)<br\\s*/?>","\n").replaceAll("(?i)</p>|</div>|</li>|</tr>","\n");
         x=x.replaceAll("<[^>]+>"," ");
         x=x.replace("&amp;","&").replace("&quot;","\"").replace("&#39;","'").replace("&nbsp;"," ").replace("&lt;","<").replace("&gt;",">");
-        x=x.replaceAll("[ \\t]+"," ").replaceAll("\\n[ \\t]+","\\n").trim();
+        x=x.replaceAll("[ \\t]+"," ").replaceAll("\n[ \\t]+","\n").trim();
         return x;
     }
     private String findChordChart(String query) {
@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
                 java.util.regex.Matcher cm=Pattern.compile("(?m)^.{0,90}(?:[A-G](?:#|b)?m?(?:7|sus4|sus2|maj7)?)(?:\\s{1,5}[A-G](?:#|b)?m?(?:7|sus4|sus2|maj7)?){2,}.{0,90}$").matcher(plain);
                 StringBuilder excerpt=new StringBuilder();
                 int count=0;
-                while(cm.find()&&count<45){excerpt.append(cm.group().trim()).append('\\n');count++;}
+                while(cm.find()&&count<45){excerpt.append(cm.group().trim()).append('\n');count++;}
                 if(excerpt.length()>80)return excerpt.toString().trim();
                 if(plain.length()>2500)return plain.substring(0,Math.min(6500,plain.length()));
             }
@@ -430,9 +430,9 @@ public class MainActivity extends Activity {
             }
             String chord=findChordChart(query);
             StringBuilder preview=new StringBuilder();
-            preview.append("LYRICS\\n");
+            preview.append("LYRICS\n");
             preview.append(lyrics.isEmpty()?"No lyric text was returned by the lyric catalogues checked.":lyrics);
-            preview.append("\\n\\nGUITAR CHORDS\\n");
+            preview.append("\n\nGUITAR CHORDS\n");
             preview.append(chord.isEmpty()?"No readable chord chart was found automatically for this search. Try adding the artist name or exact song title.":chord);
             String finalLyrics=lyrics,finalChord=chord,finalTitle=title,finalArtist=artist,finalSource=lyricSource,finalPreview=preview.toString();
             runOnUiThread(()->{
@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
         JSONObject song=new JSONObject();
         try{
             song.put("title",onlineSearchTitle);song.put("artist",onlineSearchArtist);
-            song.put("lyrics",onlineLyricsText+(onlineChordText.isEmpty()?"":"\\n\\n[GUITAR CHORD CHART]\\n"+onlineChordText));
+            song.put("lyrics",onlineLyricsText+(onlineChordText.isEmpty()?"":"\n\n[GUITAR CHORD CHART]\n"+onlineChordText));
             song.put("source","Multi-source search");songs.put(song);saveSongs();activeSong=song;transpose=0;toast("Saved combined result offline");
         }catch(Exception e){toast("Couldn't save this result");}
     }
