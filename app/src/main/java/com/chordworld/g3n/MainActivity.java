@@ -485,9 +485,13 @@ public class MainActivity extends Activity {
     }
     private void searchOnlineSongs(String query) {
         onlineSearching=true;onlineSearchText=query;
-        onlineSearchStatus="Searching ChordTela for matching songs and chord sheets…";
-        try { chordWebUrl="https://chordtela.web.id/?s="+URLEncoder.encode(query,"UTF-8"); }
-        catch(Exception e) { chordWebUrl="https://chordtela.web.id/"; }
+        onlineSearchStatus="Mencari Google di dalam ChordWorld…";
+        try {
+            String q=URLEncoder.encode(query+" chord lirik","UTF-8");
+            chordWebUrl="https://www.google.com/search?igu=1&q="+q;
+        } catch(Exception e) {
+            chordWebUrl="https://www.google.com/";
+        }
         onlineSearching=false;
         showLive();
     }
@@ -528,9 +532,12 @@ public class MainActivity extends Activity {
     private void openChordSearch(String query) {
         if(query==null||query.trim().isEmpty()){toast("Enter a song title or artist first");return;}
         try {
-            String q=URLEncoder.encode("guitar chord "+query+" site:chordtela.com OR site:chords.web.id","UTF-8");
-            startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+q)));
-        } catch(Exception e){toast("Couldn't open chord search");}
+            String q=URLEncoder.encode(query+" chord lirik","UTF-8");
+            chordWebUrl="https://www.google.com/search?igu=1&q="+q;
+            onlineSearchText=query;
+            onlineSearchStatus="Mencari Google di dalam ChordWorld…";
+            showLive();
+        } catch(Exception e){toast("Couldn't start Google search");}
     }
     private void removeSong(JSONObject target) {
         JSONArray next=new JSONArray();
@@ -725,14 +732,24 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(true);
         ws.setLoadsImagesAutomatically(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setSupportMultipleWindows(false);
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chordWebView,true);
         chordWebView.setWebChromeClient(new WebChromeClient());
         chordWebView.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,String url){
-                return false;
+                return url==null || !(url.startsWith("http://") || url.startsWith("https://"));
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view,android.webkit.WebResourceRequest request){
+                android.net.Uri uri=request.getUrl();
+                String scheme=uri.getScheme();
+                return scheme==null || !(scheme.equals("http") || scheme.equals("https"));
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
                 chordWebUrl=url;
-                onlineSearchStatus="Preview ChordTela dimuat · pilih lagu yang tepat dari hasil pencarian.";
+                onlineSearchStatus=url!=null && url.contains("google.")
+                    ? "Google Search aktif di dalam ChordWorld · buka hasil chord + lirik di sini."
+                    : "Halaman lagu dibuka di preview ChordWorld.";
                 if(unifiedSearchStatus!=null)unifiedSearchStatus.setText(onlineSearchStatus);
             }
         });
