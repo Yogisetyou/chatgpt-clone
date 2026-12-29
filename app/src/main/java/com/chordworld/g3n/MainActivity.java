@@ -3,6 +3,9 @@ package com.chordworld.g3n;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.app.PendingIntent;
+import android.content.*;
+import android.hardware.usb.*;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -27,17 +30,124 @@ public class MainActivity extends Activity {
     private long lastTapTime = 0;
     private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
+    private UsbManager usbManager;
+    private UsbDeviceConnection usbConnection;
+    private UsbInterface usbMidiInterface;
+    private UsbEndpoint usbMidiIn, usbMidiOut;
+    private String usbStatus = "USB MIDI SCANNING";
+    private String usbDeviceLabel = "";
+    private static final String USB_PERMISSION = "com.chordworld.g3n.USB_PERMISSION";
+    private BroadcastReceiver usbReceiver;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("chordworld", MODE_PRIVATE);
         bank = prefs.getInt("bank", 1);
         loadSongs();
+        usbManager = (UsbManager)getSystemService(USB_SERVICE);
+        registerUsbReceiver();
+        scanUsb();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
         showSongs();
     }
 
+    private void registerUsbReceiver() {
+        usbReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String action = intent.getAction();
+                if (USB_PERMISSION.equals(action)) {
+                    UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                    if (granted && device != null) openUsbMidi(device);
+                    else { usbStatus = "USB PERMISSION DENIED"; usbDeviceLabel = ""; }
+                } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                    scanUsb();
+                } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                    UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    if (device != null && usbConnection != null) closeUsbMidi();
+                    usbStatus = "USB DEVICE DISCONNECTED"; usbDeviceLabel = "";
+                    if (body != null) showRemote();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(USB_PERMISSION);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(usbReceiver, filter);
+    }
+    private boolean isMidiDevice(UsbDevice device) {
+        for (int i=0;i<device.getInterfaceCount();i++) {
+            UsbInterface intf=device.getInterface(i);
+            if (intf.getInterfaceClass()==UsbConstants.USB_CLASS_AUDIO &&
+                intf.getInterfaceSubclass()==3) return true;
+        }
+        return false;
+    }
+    private void scanUsb() {
+        if (usbManager == null) return;
+        java.util.HashMap<String,UsbDevice> devices=usbManager.getDeviceList();
+        if (devices.isEmpty()) {
+            usbStatus="NO USB DEVICE — CHECK OTG";
+            usbDeviceLabel="";
+            return;
+        }
+        for (UsbDevice device:devices.values()) {
+            if (!isMidiDevice(device)) continue;
+            if (usbManager.hasPermission(device)) openUsbMidi(device);
+            else {
+                usbStatus="ZOOM MIDI DEVICE FOUND — REQUESTING PERMISSION";
+                PendingIntent pi=PendingIntent.getBroadcast(this,0,new Intent(USB_PERMISSION).setPackage(getPackageName()),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                usbManager.requestPermission(device,pi);
+            }
+            return;
+        }
+        usbStatus="USB DEVICE FOUND — NO MIDI STREAMING INTERFACE";
+        usbDeviceLabel="";
+    }
+    private void openUsbMidi(UsbDevice device) {
+        closeUsbMidi();
+        for (int i=0;i<device.getInterfaceCount();i++) {
+            UsbInterface intf=device.getInterface(i);
+            if (!(intf.getInterfaceClass()==UsbConstants.USB_CLASS_AUDIO && intf.getInterfaceSubclass()==3)) continue;
+            UsbEndpoint in=null,out=null;
+            for (int e=0;e<intf.getEndpointCount();e++) {
+                UsbEndpoint ep=intf.getEndpoint(e);
+                if (ep.getType()==UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    if (ep.getDirection()==UsbConstants.USB_DIR_IN) in=ep;
+                    if (ep.getDirection()==UsbConstants.USB_DIR_OUT) out=ep;
+                }
+            }
+            if (in==null || out==null) continue;
+            UsbDeviceConnection connection=usbManager.openDevice(device);
+            if (connection!=null && connection.claimInterface(intf,true)) {
+                usbConnection=connection; usbMidiInterface=intf; usbMidiIn=in; usbMidiOut=out;
+                usbDeviceLabel=(device.getProductName()==null?"USB MIDI":device.getProductName())+
+                    "  ·  "+String.format(java.util.Locale.US,"%04X:%04X",device.getVendorId(),device.getProductId());
+                usbStatus="USB MIDI INTERFACE OPEN";
+                if (body!=null) showRemote();
+                return;
+            }
+            if (connection!=null) connection.close();
+        }
+        usbStatus="MIDI DEVICE FOUND — COULD NOT OPEN ENDPOINTS";
+        usbDeviceLabel="";
+        if (body!=null) showRemote();
+    }
+    private void closeUsbMidi() {
+        if (usbConnection!=null) {
+            try { if (usbMidiInterface!=null) usbConnection.releaseInterface(usbMidiInterface); } catch(Exception ignored) {}
+            try { usbConnection.close(); } catch(Exception ignored) {}
+        }
+        usbConnection=null; usbMidiInterface=null; usbMidiIn=null; usbMidiOut=null;
+    }
+    @Override protected void onDestroy() {
+        closeUsbMidi();
+        if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
+        super.onDestroy();
+    }
     private void loadSongs() {
         try { songs = new JSONArray(prefs.getString("songs", "[]")); }
         catch (Exception e) { songs = new JSONArray(); }
@@ -152,7 +262,10 @@ public class MainActivity extends Activity {
     private void renderSong(){showSongDetail();}
     private void showRemote() {
         base("G3n Remote","Pedal dashboard · USB MIDI connection is not active yet.",1);
-        TextView status=text("●  USB MIDI NOT CONNECTED",12,0xffffbd69,true); pad(status,14); status.setBackground(shape(panel,18)); body.addView(status);
+        int statusColor=usbConnection!=null?green:0xffffbd69;
+        TextView status=text("●  "+usbStatus,12,statusColor,true); pad(status,14); status.setBackground(shape(panel,18)); body.addView(status);
+        if (!usbDeviceLabel.isEmpty()) { TextView device=text(usbDeviceLabel,11,0xff9baabd,false); LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,-2); dp.topMargin=5; body.addView(device,dp); }
+        TextView scan=button("SCAN USB / OTG",blue,()->scanUsb()); LinearLayout.LayoutParams scanp=new LinearLayout.LayoutParams(-1,-2); scanp.topMargin=8; body.addView(scan,scanp);
         LinearLayout banks=row(); banks.setGravity(Gravity.CENTER);
         banks.addView(button("‹",blue,()->changeBank(-1)));
         TextView b=text(String.format(java.util.Locale.US,"BANK  %02d / 50",bank),19,Color.WHITE,true); b.setGravity(Gravity.CENTER);
@@ -165,7 +278,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=14;body.addView(tempo,tp);
         TextView fsLabel=text("STOMP / FOOTSWITCH",11,green,true);LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-1,-2);flp.topMargin=18;body.addView(fsLabel,flp);
         LinearLayout stompRow=row(); stompRow.setGravity(Gravity.CENTER);
-        for(int i=0;i<3;i++){final int n=i;TextView pedal=text((stompOn[i]?"● ON":"○ OFF")+"\\nSTOMP "+(i+1),12,stompOn[i]?green:0xffc3cede,true);
+        for(int i=0;i<3;i++){final int n=i;TextView pedal=text((stompOn[i]?"● ON":"○ OFF")+"\nSTOMP "+(i+1),12,stompOn[i]?green:0xffc3cede,true);
             pedal.setGravity(Gravity.CENTER);pad(pedal,12);pedal.setBackground(shape(panel,18));pedal.setOnClickListener(v->toggleStomp(n));
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(3,8,3,0);stompRow.addView(pedal,pp);}
         body.addView(stompRow);
@@ -176,7 +289,7 @@ public class MainActivity extends Activity {
         for(int i=1;i<=3;i++){final int p=i;TextView patch=text((selectedPatch==i?"●  ":"○  ")+"PATCH 0"+i+"     —     NOT LOADED",14,selectedPatch==i?green:0xffd7e2ee,true);
             pad(patch,18);patch.setBackground(shape(panel,18));patch.setOnClickListener(v->{selectedPatch=p;showRemote();});
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.topMargin=10;body.addView(patch,pp);}
-        TextView note=text("Bank, tempo and stomp indicators are currently local previews. Actual pedal switching and effect toggling need the G3n USB MIDI protocol.",12,0xff9baabd,false);
+        TextView note=text("USB detection opens the MIDI streaming interface when available. Bank, patch, tempo and stomp controls remain preview-only until the G3n SysEx handshake and command replies are implemented and verified.",12,0xff9baabd,false);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=20;body.addView(note,np);
     }
     private void toggleStomp(int index){stompOn[index]=!stompOn[index];showRemote();}
