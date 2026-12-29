@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
         scanUsb();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
-        showSongs();
+        showLive();
     }
 
     private void registerUsbReceiver() {
@@ -260,8 +260,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2); sp.topMargin=5; root.addView(sub,sp);
         body=column(); LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,0,1); bp.topMargin=18; root.addView(body,bp);
         LinearLayout nav=row(); nav.setBackground(shape(panel,22));
-        String[] names={"SONGS","G3n REMOTE","PERFORM"};
-        Runnable[] actions={()->showSongs(),()->showRemote(),()->showPerformance()};
+        String[] names={"SONGS","G3n","LIVE"};
+        Runnable[] actions={()->showSongs(),()->showRemote(),()->showLive()};
         for(int i=0;i<3;i++){ final int n=i; TextView item=text(names[i],10,i==activeTab?green:0xffc3cede,true);
             item.setGravity(Gravity.CENTER); pad(item,15); item.setOnClickListener(v->actions[n].run());
             nav.addView(item,new LinearLayout.LayoutParams(0,-2,1)); }
@@ -349,7 +349,7 @@ public class MainActivity extends Activity {
         sheet.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
         LinearLayout actions=row();
         actions.addView(button("BACK",blue,()->showSongs()),new LinearLayout.LayoutParams(0,-2,1));
-        actions.addView(button("USE IN PERFORMANCE",green,()->showPerformance()),new LinearLayout.LayoutParams(0,-2,2));
+        actions.addView(button("USE IN PERFORMANCE",green,()->showLive()),new LinearLayout.LayoutParams(0,-2,2));
         LinearLayout.LayoutParams xp=new LinearLayout.LayoutParams(-1,-2); xp.topMargin=10; body.addView(actions,xp);
     }
     private SpannableString highlightChords(String source) {
@@ -426,6 +426,108 @@ public class MainActivity extends Activity {
     private void toggleStomp(int index){stompOn[index]=!stompOn[index];showRemote();}
     private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;showRemote();}
     private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();showRemote();}
+    private void showLive() {
+        base("Live session","SONGBOOK + ZOOM G3n CONTROLS · ONE SCREEN",2);
+        ScrollView page=new ScrollView(this);
+        LinearLayout content=column();
+        page.addView(content);
+        body.addView(page,new LinearLayout.LayoutParams(-1,-1));
+
+        content.addView(text("NOW PLAYING  /  CHORD SHEET",11,green,true));
+        if(songs.length()==0) {
+            TextView empty=text("Your songbook is empty. Add a song in SONGS to show its chords here.",13,0xff9baabd,false);
+            pad(empty,14); empty.setBackground(shape(panel,16));
+            LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2); ep.topMargin=8; content.addView(empty,ep);
+        } else {
+            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+            int selectedIndex=0;
+            for(int i=0;i<songs.length();i++) {
+                JSONObject item=songs.optJSONObject(i);
+                labels.add((item==null?"Untitled":item.optString("title","Untitled"))+"  ·  "+(item==null?"":item.optString("artist")));
+                if(activeSong!=null && item==activeSong) selectedIndex=i;
+            }
+            if(activeSong==null) activeSong=songs.optJSONObject(selectedIndex);
+            Spinner picker=new Spinner(this);
+            ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            picker.setAdapter(adapter); picker.setSelection(selectedIndex); picker.setBackground(shape(panel,14));
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2); pp.topMargin=8; content.addView(picker,pp);
+            picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                public void onNothingSelected(android.widget.AdapterView<?> parent){}
+                public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){
+                    JSONObject chosen=songs.optJSONObject(position);
+                    if(chosen!=activeSong){activeSong=chosen;transpose=0;showLive();}
+                }
+            });
+            if(activeSong!=null) {
+                LinearLayout trans=row();
+                trans.addView(button("−",blue,()->{transpose--;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+                TextView key=text("TRANSPOSE  "+(transpose>0?"+":"")+transpose,11,green,true); key.setGravity(Gravity.CENTER);
+                trans.addView(key,new LinearLayout.LayoutParams(0,-2,2));
+                trans.addView(button("+",green,()->{transpose++;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout.LayoutParams trp=new LinearLayout.LayoutParams(-1,-2); trp.topMargin=8; content.addView(trans,trp);
+                TextView lyrics=text("",16,Color.WHITE,false); lyrics.setLineSpacing(4,1.05f); pad(lyrics,14); lyrics.setBackground(shape(panel,16));
+                lyrics.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
+                LinearLayout.LayoutParams lyricp=new LinearLayout.LayoutParams(-1,-2); lyricp.topMargin=8; content.addView(lyrics,lyricp);
+            }
+        }
+
+        TextView pedalHead=text("ZOOM G3n  /  PEDAL CONTROL",11,green,true);
+        LinearLayout.LayoutParams gh=new LinearLayout.LayoutParams(-1,-2); gh.topMargin=18; content.addView(pedalHead,gh);
+        TextView status=text("●  "+usbStatus,11,usbConnection!=null?green:0xffffbd69,true);
+        pad(status,12); status.setBackground(shape(panel,15));
+        LinearLayout.LayoutParams stp=new LinearLayout.LayoutParams(-1,-2); stp.topMargin=8; content.addView(status,stp);
+        if(!usbDeviceLabel.isEmpty()) {
+            TextView device=text(usbDeviceLabel,10,0xff9baabd,false);
+            LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,-2); dp.topMargin=4; content.addView(device,dp);
+        }
+        LinearLayout usbActions=row();
+        usbActions.addView(button("SCAN OTG",blue,()->{scanUsb();showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+        usbActions.addView(button("CONNECT / READ",green,()->{
+            if(usbConnection==null){toast("Connect Zoom G3n with OTG first");return;}
+            usbStatus="SENDING ZOOM SYSEX HANDSHAKE…"; showLive();
+            new Thread(()->{
+                boolean ok=connectAndReadPedal();
+                runOnUiThread(()->{showLive();toast(ok?"Zoom G3n responded":"No valid pedal reply yet");});
+            }).start();
+        }),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams uap=new LinearLayout.LayoutParams(-1,-2);uap.topMargin=8;content.addView(usbActions,uap);
+
+        LinearLayout banks=row(); banks.setGravity(Gravity.CENTER);
+        banks.addView(button("‹",blue,()->changeBank(-1)));
+        TextView bankView=text(String.format(java.util.Locale.US,"BANK  %02d / 50",bank),16,Color.WHITE,true);
+        bankView.setGravity(Gravity.CENTER); banks.addView(bankView,new LinearLayout.LayoutParams(0,-2,1));
+        banks.addView(button("›",blue,()->changeBank(1)));
+        LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=12;content.addView(banks,bp);
+
+        LinearLayout tempo=row();
+        TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",12,green,true);bpmView.setGravity(Gravity.CENTER);
+        tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
+        tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=8;content.addView(tempo,tp);
+
+        TextView fsLabel=text("STOMP / FOOTSWITCH",10,green,true);
+        LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-1,-2);flp.topMargin=14;content.addView(fsLabel,flp);
+        LinearLayout stompRow=row();stompRow.setGravity(Gravity.CENTER);
+        for(int i=0;i<3;i++){
+            final int n=i;
+            TextView pedal=text((stompOn[i]?"● ON":"○ OFF")+"\nSTOMP "+(i+1),11,stompOn[i]?green:0xffc3cede,true);
+            pedal.setGravity(Gravity.CENTER);pad(pedal,11);pedal.setBackground(shape(panel,15));
+            pedal.setOnClickListener(v->toggleStomp(n));
+            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,-2,1);sp.setMargins(3,7,3,0);stompRow.addView(pedal,sp);
+        }
+        content.addView(stompRow);
+        LinearLayout fsRow=row();fsRow.setGravity(Gravity.CENTER);
+        for(int i=0;i<3;i++){
+            final int n=i;
+            TextView fs=button("FS"+(i+1),stompOn[i]?green:blue,()->toggleStomp(n));
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMargins(3,7,3,0);fsRow.addView(fs,fp);
+        }
+        content.addView(fsRow);
+        TextView disclaimer=text("Bank, BPM and stomp indicators are currently local UI controls. Physical G3n patch switching and stomp MIDI commands still need protocol verification on the pedal.",10,0xff9baabd,false);
+        LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=12;np.bottomMargin=18;content.addView(disclaimer,np);
+    }
+
     private void showPerformance() {
         base("Performance mode","Song display for rehearsal and live playing.",2);
         if(activeSong==null){TextView empty=text("Open a song from SONGS and tap USE IN PERFORMANCE.",15,0xffc3cede,false);empty.setGravity(Gravity.CENTER);pad(empty,25);empty.setBackground(shape(panel,20));body.addView(empty,new LinearLayout.LayoutParams(-1,0,1));}
