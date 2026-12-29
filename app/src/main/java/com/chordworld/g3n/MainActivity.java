@@ -763,7 +763,7 @@ public class MainActivity extends Activity {
         TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",11,green,true);bpmView.setGravity(Gravity.CENTER);
         tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
         tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
-        tempo.addView(button(tunerVisible?"CLOSE TUNER":"PEDAL TUNER",tunerVisible?green:blue,()->{
+        tempo.addView(button(tunerVisible?"CLOSE TUNER":"TUNER",tunerVisible?green:blue,()->{
             if(tunerVisible){stopPedalTuner();tunerVisible=false;showLive();}
             else if(usbConnection==null||usbMidiOut==null||usbMidiIn==null){
                 toast("Sambungkan Zoom G3n lewat USB OTG dulu");
@@ -798,45 +798,51 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=14;tuner.addView(tunerCentsView,cp);
             LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,0,1);up.topMargin=8;body.addView(tuner,up);
         } else {
-        chordWebView=new WebView(this);
-        chordWebView.setBackgroundColor(panel);
-        WebSettings ws=chordWebView.getSettings();
-        ws.setJavaScriptEnabled(true);ws.setDomStorageEnabled(true);ws.setLoadsImagesAutomatically(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);ws.setSupportMultipleWindows(false);
-        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
-        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chordWebView,true);
-        chordWebView.setWebChromeClient(new WebChromeClient());
-        chordWebView.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView view,String url){
-                return url==null || !(url.startsWith("http://") || url.startsWith("https://"));
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView view,android.webkit.WebResourceRequest request){
-                android.net.Uri uri=request.getUrl();String scheme=uri.getScheme();
-                return scheme==null || !(scheme.equals("http") || scheme.equals("https"));
-            }
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,String url){
-                if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
-                return super.shouldInterceptRequest(view,url);
-            }
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,android.webkit.WebResourceRequest request){
-                String url=request.getUrl().toString();
-                if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
-                return super.shouldInterceptRequest(view,request);
-            }
-            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
-                chordWebUrl=url;
-                onlineSearchStatus=url!=null && url.contains("google.")
-                    ? "Google Search di dalam ChordWorld."
-                    : "Halaman lagu dibuka di preview.";
-                if(unifiedSearchStatus!=null)unifiedSearchStatus.setText(onlineSearchStatus);
-            }
-        });
+        if(chordWebView==null){
+            chordWebView=new WebView(this);
+            chordWebView.setBackgroundColor(panel);
+            WebSettings ws=chordWebView.getSettings();
+            ws.setJavaScriptEnabled(true);ws.setDomStorageEnabled(true);ws.setLoadsImagesAutomatically(true);
+            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);ws.setSupportMultipleWindows(false);
+            android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chordWebView,true);
+            chordWebView.setWebChromeClient(new WebChromeClient());
+            chordWebView.setWebViewClient(new WebViewClient(){
+                @Override public boolean shouldOverrideUrlLoading(WebView view,String url){
+                    return url==null || !(url.startsWith("http://") || url.startsWith("https://"));
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView view,android.webkit.WebResourceRequest request){
+                    android.net.Uri uri=request.getUrl();String scheme=uri.getScheme();
+                    return scheme==null || !(scheme.equals("http") || scheme.equals("https"));
+                }
+                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,String url){
+                    if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+                    return super.shouldInterceptRequest(view,url);
+                }
+                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,android.webkit.WebResourceRequest request){
+                    String url=request.getUrl().toString();
+                    if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+                    return super.shouldInterceptRequest(view,request);
+                }
+                @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
+                    chordWebUrl=url;
+                    onlineSearchStatus=url!=null && url.contains("google.")
+                        ? "Google Search di dalam ChordWorld."
+                        : "Halaman lagu dibuka di preview.";
+                    if(unifiedSearchStatus!=null)unifiedSearchStatus.setText(onlineSearchStatus);
+                }
+            });
+            if(!chordWebUrl.isEmpty())chordWebView.loadUrl(chordWebUrl);
+            else chordWebView.loadDataWithBaseURL(null,
+                "<html><body style='background:#141c28;color:#9baabd;font-family:sans-serif;padding:24px'>Cari lagu atau band. Hasil chord dan lirik akan tampil di area ini.</body></html>",
+                "text/html","UTF-8",null);
+        } else {
+            android.view.ViewParent oldParent=chordWebView.getParent();
+            if(oldParent instanceof android.view.ViewGroup)
+                ((android.view.ViewGroup)oldParent).removeView(chordWebView);
+        }
         LinearLayout.LayoutParams wvp=new LinearLayout.LayoutParams(-1,0,1);
         wvp.topMargin=5;chordWebView.setMinimumHeight(0);body.addView(chordWebView,wvp);
-        if(!chordWebUrl.isEmpty())chordWebView.loadUrl(chordWebUrl);
-        else chordWebView.loadDataWithBaseURL(null,
-            "<html><body style='background:#141c28;color:#9baabd;font-family:sans-serif;padding:24px'>Cari lagu atau band. Hasil chord dan lirik akan tampil di area ini.</body></html>",
-            "text/html","UTF-8",null);
         }
     }
 
