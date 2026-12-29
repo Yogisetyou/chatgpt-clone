@@ -407,48 +407,12 @@ public class MainActivity extends Activity {
         return "";
     }
     private void searchOnlineSongs(String query) {
-        onlineSearching=true;onlineSearchStatus="Searching lyric catalogues and chord sources…";
-        onlineLyricsText="";onlineChordText="";onlinePreviewText="Searching…";onlineSearchTitle=query;onlineSearchArtist="";
+        onlineSearching=true;onlineSearchText=query;
+        onlineSearchStatus="Searching ChordTela for matching songs and chord sheets…";
+        try { chordWebUrl="https://chordtela.web.id/?s="+URLEncoder.encode(query,"UTF-8"); }
+        catch(Exception e) { chordWebUrl="https://chordtela.web.id/"; }
+        onlineSearching=false;
         showLive();
-        new Thread(()->{
-            String lyrics="",title=query,artist="",lyricSource="";
-            try{
-                String encoded=URLEncoder.encode(query,"UTF-8");
-                String json=httpGet("https://lrclib.net/api/search?q="+encoded);
-                if(!json.isEmpty()){
-                    JSONArray arr=new JSONArray(json);
-                    for(int i=0;i<arr.length();i++){
-                        JSONObject o=arr.optJSONObject(i);if(o==null)continue;
-                        String p=o.optString("plainLyrics","");if(p.isEmpty())p=o.optString("syncedLyrics","");
-                        p=p.replaceAll("\\[\\d{2}:\\d{2}\\.\\d{2}\\]\\s?","");
-                        if(!p.trim().isEmpty()){lyrics=p;title=o.optString("trackName",query);artist=o.optString("artistName","");lyricSource="LRCLIB";break;}
-                    }
-                }
-            }catch(Exception ignored){}
-            if(lyrics.isEmpty()){
-                String[] parts=query.split("\\s+-\\s+",2);
-                if(parts.length==2){
-                    try{
-                        String u="https://api.lyrics.ovh/v1/"+URLEncoder.encode(parts[1],"UTF-8")+"/"+URLEncoder.encode(parts[0],"UTF-8");
-                        JSONObject o=new JSONObject(httpGet(u));lyrics=o.optString("lyrics","");if(!lyrics.isEmpty()){title=parts[0];artist=parts[1];lyricSource="Lyrics.ovh";}
-                    }catch(Exception ignored){}
-                }
-            }
-            String chord=findChordChart(query);
-            StringBuilder preview=new StringBuilder();
-            preview.append("LYRICS\n");
-            preview.append(lyrics.isEmpty()?"No lyric text was returned by the lyric catalogues checked.":lyrics);
-            preview.append("\n\nGUITAR CHORDS\n");
-            preview.append(chord.isEmpty()?"No readable chord chart was found automatically for this search. Try adding the artist name or exact song title.":chord);
-            String finalLyrics=lyrics,finalChord=chord,finalTitle=title,finalArtist=artist,finalSource=lyricSource,finalPreview=preview.toString();
-            runOnUiThread(()->{
-                onlineLyricsText=finalLyrics;onlineChordText=finalChord;onlineSearchTitle=finalTitle;onlineSearchArtist=finalArtist;
-                onlinePreviewText=finalPreview;
-                int found=(finalLyrics.isEmpty()?0:1)+(finalChord.isEmpty()?0:1);
-                onlineSearchStatus=found==2?"Lyrics from "+finalSource+" + chord chart located.":found==1?(finalLyrics.isEmpty()?"Lyrics unavailable; chord lookup completed.":"Lyrics from "+finalSource+"; chord chart not readable yet."):"No verified lyrics or chord chart found from the sources checked.";
-                onlineSearching=false;showLive();
-            });
-        }).start();
     }
     private void saveOnlineResult() {
         if(onlineLyricsText.trim().isEmpty()&&onlineChordText.trim().isEmpty()){toast("No result to save yet");return;}
@@ -611,9 +575,44 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=20;body.addView(note,np);
     }
     private void refreshCurrentScreen(){if(liveScreen)showLive();else showRemote();}
-    private void toggleStomp(int index){stompOn[index]=!stompOn[index];refreshCurrentScreen();}
+    private void toggleStomp(int index){
+        if(usbConnection==null){toast("Connect G3n via OTG first");return;}
+        final int effect=index;
+        new Thread(()->{
+            boolean ok=togglePatchEffect(effect);
+            runOnUiThread(()->{
+                if(ok){stompOn[effect]=!stompOn[effect];usbStatus="PATCH EFFECT "+(effect+1)+" UPDATED";showLive();toast("Effect state sent to G3n");}
+                else toast("Effect update failed — check G3n connection and current patch");
+            });
+        }).start();
+    }
     private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;refreshCurrentScreen();}
-    private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();refreshCurrentScreen();}
+    private void changeBank(int delta){
+        bank=((bank-1+delta+50)%50)+1;selectedPatch=(bank-1)*3+selectedSlot+1;
+        prefs.edit().putInt("bank",bank).apply();
+        if(usbConnection!=null&&pedalMode==0)sendUsbProgramChange(bank-1,selectedSlot);
+        refreshCurrentScreen();
+    }
+    private void selectMemoryPatch(int slot){
+        selectedSlot=Math.max(0,Math.min(2,slot));
+        selectedPatch=(bank-1)*3+selectedSlot+1;
+        if(usbConnection==null){toast("Connect G3n via OTG to switch the real patch");refreshCurrentScreen();return;}
+        boolean ok=sendUsbProgramChange(bank-1,selectedSlot);
+        usbStatus=ok?"PROGRAM CHANGE SENT  ·  PATCH "+String.format(java.util.Locale.US,"%03d",selectedPatch):"FAILED TO SEND PROGRAM CHANGE";
+        refreshCurrentScreen();
+    }
+    private boolean sendUsbMidiShort(int cin,int status,int data1,int data2){
+        if(usbConnection==null||usbMidiOut==null)return false;
+        byte[] packet={(byte)cin,(byte)status,(byte)data1,(byte)data2};
+        int sent=usbConnection.bulkTransfer(usbMidiOut,packet,packet.length,1000);
+        return sent==packet.length;
+    }
+    private boolean sendUsbProgramChange(int bankIndex,int slot){
+        if(usbConnection==null)return false;
+        boolean bankOk=sendUsbMidiShort(0x0B,0xB0,32,bankIndex&0x7F);
+        boolean pcOk=sendUsbMidiShort(0x0C,0xC0,slot&0x7F,0);
+        return bankOk&&pcOk;
+    }
     private EditText unifiedSearchInput;
     private TextView unifiedSearchStatus;
     private WebView chordWebView;
