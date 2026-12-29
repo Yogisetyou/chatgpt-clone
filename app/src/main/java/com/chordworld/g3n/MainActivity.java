@@ -6,6 +6,13 @@ import android.os.Bundle;
 import android.app.PendingIntent;
 import android.content.*;
 import android.hardware.usb.*;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Handler;
+import android.os.Looper;
 import java.io.ByteArrayOutputStream;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -64,6 +71,11 @@ public class MainActivity extends Activity {
     private UsbInterface usbMidiInterface;
     private UsbEndpoint usbMidiIn, usbMidiOut;
     private boolean pedalHandshakeRunning = false;
+    private boolean tunerVisible = false;
+    private volatile boolean tunerRunning = false;
+    private Thread tunerThread;
+    private TextView tunerNoteView, tunerFreqView, tunerCentsView;
+    private final Handler tunerHandler = new Handler(Looper.getMainLooper());
     private String usbStatus = "USB MIDI SCANNING";
     private String usbDeviceLabel = "";
     private static final String USB_PERMISSION = "com.chordworld.g3n.USB_PERMISSION";
@@ -341,6 +353,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        stopTuner();
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
         super.onDestroy();
@@ -366,11 +379,15 @@ public class MainActivity extends Activity {
     }
     private void base(String title, String subtitle, int activeTab) {
         LinearLayout root=column(); root.setBackgroundColor(bg); root.setPadding(16,14,16,10);
-        root.addView(text("CHORDWORLD  /  G3n EDITION",11,green,true));
-        TextView h=text(title,24,Color.WHITE,true);
-        LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,-2); hp.topMargin=8; root.addView(h,hp);
-        TextView sub=text(subtitle,12,0xff9baabd,false);
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2); sp.topMargin=3; root.addView(sub,sp);
+        if(title!=null&&!title.isEmpty()){
+            root.addView(text("CHORDWORLD  /  G3n EDITION",11,green,true));
+            TextView h=text(title,24,Color.WHITE,true);
+            LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,-2); hp.topMargin=8; root.addView(h,hp);
+            if(subtitle!=null&&!subtitle.isEmpty()){
+                TextView sub=text(subtitle,12,0xff9baabd,false);
+                LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2); sp.topMargin=3; root.addView(sub,sp);
+            }
+        }
         body=column(); LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,0,1); bp.topMargin=10; root.addView(body,bp);
         setContentView(root);
     }
@@ -714,7 +731,7 @@ public class MainActivity extends Activity {
     private WebView chordWebView;
     private void showLive() {
         liveScreen=true; songsScreen=false;
-        base("Chord + Lyrics","",2);
+        base("","",2);
 
         // Compact G3n controller: keep the controls, remove the old status/scan/connect panels.
         LinearLayout modes=row();
@@ -750,6 +767,12 @@ public class MainActivity extends Activity {
         TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",11,green,true);bpmView.setGravity(Gravity.CENTER);
         tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
         tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
+        tempo.addView(button(tunerVisible?"CLOSE TUNER":"TUNER",tunerVisible?green:blue,()->{
+            if(tunerVisible){tunerVisible=false;stopTuner();showLive();}
+            else if(android.os.Build.VERSION.SDK_INT>=23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},731);
+            } else {tunerVisible=true;showLive();startTuner();}
+        }),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=5;body.addView(tempo,tp);
 
         LinearLayout searchRow=row();
@@ -768,6 +791,17 @@ public class MainActivity extends Activity {
         unifiedSearchStatus=text(onlineSearchStatus,10,0xff9baabd,false);
         LinearLayout.LayoutParams usp=new LinearLayout.LayoutParams(-1,-2);usp.topMargin=3;body.addView(unifiedSearchStatus,usp);
 
+        if(tunerVisible){
+            LinearLayout tuner=column(); tuner.setGravity(Gravity.CENTER); tuner.setBackground(shape(panel,22)); tuner.setPadding(14,20,14,20);
+            TextView label=text("GUITAR / BASS CHROMATIC TUNER",11,green,true); label.setGravity(Gravity.CENTER); tuner.addView(label);
+            tunerNoteView=text("--",54,Color.WHITE,true); tunerNoteView.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=12;tuner.addView(tunerNoteView,np);
+            tunerFreqView=text("Play a string near your phone microphone",13,0xffc3cede,false); tunerFreqView.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2);fp.topMargin=6;tuner.addView(tunerFreqView,fp);
+            tunerCentsView=text("— cents",16,blue,true); tunerCentsView.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=14;tuner.addView(tunerCentsView,cp);
+            LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,0,1);up.topMargin=8;body.addView(tuner,up);
+        } else {
         chordWebView=new WebView(this);
         chordWebView.setBackgroundColor(panel);
         WebSettings ws=chordWebView.getSettings();
@@ -784,6 +818,15 @@ public class MainActivity extends Activity {
                 android.net.Uri uri=request.getUrl();String scheme=uri.getScheme();
                 return scheme==null || !(scheme.equals("http") || scheme.equals("https"));
             }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,String url){
+                if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+                return super.shouldInterceptRequest(view,url);
+            }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,android.webkit.WebResourceRequest request){
+                String url=request.getUrl().toString();
+                if(isAdUrl(url)) return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+                return super.shouldInterceptRequest(view,request);
+            }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
                 chordWebUrl=url;
                 onlineSearchStatus=url!=null && url.contains("google.")
@@ -798,6 +841,69 @@ public class MainActivity extends Activity {
         else chordWebView.loadDataWithBaseURL(null,
             "<html><body style='background:#141c28;color:#9baabd;font-family:sans-serif;padding:24px'>Cari lagu atau band. Hasil chord dan lirik akan tampil di area ini.</body></html>",
             "text/html","UTF-8",null);
+        }
+    }
+
+    private boolean isAdUrl(String value){
+        if(value==null)return false;
+        String u=value.toLowerCase(java.util.Locale.US);
+        String[] blocked={"doubleclick.net","googlesyndication.com","googleadservices.com","adservice.google.","pagead2.googlesyndication.com","adnxs.com","adsystem.com","adform.net","taboola.com","outbrain.com","criteo.com","unityads"};
+        for(String host:blocked)if(u.contains(host))return true;
+        return false;
+    }
+    private void startTuner(){
+        if(tunerRunning)return;
+        tunerRunning=true;
+        tunerThread=new Thread(()->{
+            final int rate=44100,size=4096;
+            AudioRecord recorder=null;
+            try{
+                int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+                recorder=new AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,size*2));
+                if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("Microphone unavailable");
+                short[] samples=new short[size]; recorder.startRecording();
+                while(tunerRunning){
+                    int n=recorder.read(samples,0,samples.length);
+                    if(n<1024)continue;
+                    double sum=0;for(int i=0;i<n;i++){double v=samples[i]/32768.0;sum+=v*v;}
+                    double rms=Math.sqrt(sum/n),hz=detectPitch(samples,n,rate);
+                    if(hz>0&&rms>0.008){final double f=hz;tunerHandler.post(()->updateTunerDisplay(f));}
+                    else tunerHandler.post(()->{if(tunerNoteView!=null){tunerNoteView.setText("--");tunerFreqView.setText("Play a string near your phone microphone");tunerCentsView.setText("Listening…");}});
+                }
+            }catch(Exception e){tunerHandler.post(()->{if(tunerFreqView!=null)tunerFreqView.setText("Microphone unavailable — check permission");});}
+            finally{if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}recorder.release();}tunerRunning=false;}
+        },"ChordWorld-Tuner");
+        tunerThread.start();
+    }
+    private void stopTuner(){tunerRunning=false;tunerThread=null;tunerNoteView=null;tunerFreqView=null;tunerCentsView=null;}
+    private double detectPitch(short[] x,int n,int sampleRate){
+        int minLag=45,maxLag=Math.min(650,n/2);double best=0;int bestLag=-1;
+        for(int lag=minLag;lag<=maxLag;lag++){
+            double corr=0,energy=0;
+            for(int i=0;i<n-lag;i++){double a=x[i],b=x[i+lag];corr+=a*b;energy+=a*a+b*b;}
+            double score=energy>0?(2.0*corr/energy):0;
+            if(score>best){best=score;bestLag=lag;}
+        }
+        if(bestLag<0||best<0.72)return -1;
+        return sampleRate/(double)bestLag;
+    }
+    private void updateTunerDisplay(double hz){
+        if(!tunerVisible||tunerNoteView==null)return;
+        String[] names={"C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"};
+        double midi=69+12*(Math.log(hz/440.0)/Math.log(2));
+        int nearest=(int)Math.round(midi),note=((nearest%12)+12)%12,octave=nearest/12-1;
+        double cents=(midi-nearest)*100;
+        tunerNoteView.setText(names[note]+octave);
+        tunerFreqView.setText(String.format(java.util.Locale.US,"%.1f Hz",hz));
+        tunerCentsView.setText(String.format(java.util.Locale.US,"%+.0f cents  ·  %s",cents,Math.abs(cents)<5?"IN TUNE":cents<0?"TUNE UP":"TUNE DOWN"));
+        tunerCentsView.setTextColor(Math.abs(cents)<5?green:blue);
+    }
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+        if(requestCode==731){
+            if(grantResults.length>0&&grantResults[0]==PackageManager.PERMISSION_GRANTED){tunerVisible=true;showLive();startTuner();}
+            else toast("Microphone permission is needed for tuner");
+        }
     }
 
     private void showPerformance() {
