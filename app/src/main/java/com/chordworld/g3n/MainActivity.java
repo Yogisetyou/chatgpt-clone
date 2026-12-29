@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private UsbDeviceConnection usbConnection;
     private UsbInterface usbMidiInterface;
     private UsbEndpoint usbMidiIn, usbMidiOut;
+    private boolean pedalHandshakeRunning = false;
     private String usbStatus = "USB MIDI SCANNING";
     private String usbDeviceLabel = "";
     private static final String USB_PERMISSION = "com.chordworld.g3n.USB_PERMISSION";
@@ -159,6 +160,17 @@ public class MainActivity extends Activity {
                     "  ·  "+String.format(java.util.Locale.US,"%04X:%04X",device.getVendorId(),device.getProductId());
                 usbStatus="USB MIDI INTERFACE OPEN";
                 if (body!=null) refreshCurrentScreen();
+                if(!pedalHandshakeRunning){
+                    pedalHandshakeRunning=true;
+                    new Thread(()->{
+                        boolean ok=connectAndReadPedal();
+                        runOnUiThread(()->{
+                            pedalHandshakeRunning=false;
+                            if(ok) usbStatus="ZOOM G3n READY";
+                            if(body!=null) refreshCurrentScreen();
+                        });
+                    }).start();
+                }
                 return;
             }
             if (connection!=null) connection.close();
