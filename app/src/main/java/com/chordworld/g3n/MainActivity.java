@@ -349,7 +349,6 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        stopTuner();
         stopPedalTuner();
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
