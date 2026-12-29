@@ -13,6 +13,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
@@ -28,6 +31,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private JSONArray songs;
     private int transpose = 0, bank = 1, selectedPatch = 1, bpm = 120;
+    private boolean favoritesOnly = false;
     private long lastTapTime = 0;
     private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
@@ -271,9 +275,15 @@ public class MainActivity extends Activity {
     private void showSongs() {
         base("Your songbook","Add your own chord sheets and keep them offline.",0);
         EditText search=edit("Search saved songs or artists",1); search.setSingleLine(true); body.addView(search);
+        LinearLayout filters=row();
+        TextView all=button("ALL SONGS",favoritesOnly?0xffc3cede:green,()->{favoritesOnly=false;showSongs();});
+        TextView fav=button("★ FAVORITES",favoritesOnly?green:0xffc3cede,()->{favoritesOnly=true;showSongs();});
+        filters.addView(all,new LinearLayout.LayoutParams(0,-2,1));
+        filters.addView(fav,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-1,-2); flp.topMargin=9; body.addView(filters,flp);
         TextView add=button("+  ADD SONG",green,()->addSongDialog());
-        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2); ap.topMargin=10; body.addView(add,ap);
-        TextView label=text("OFFLINE SONGBOOK  ·  "+songs.length()+" SONGS",11,green,true);
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2); ap.topMargin=9; body.addView(add,ap);
+        TextView label=text((favoritesOnly?"FAVORITES":"OFFLINE SONGBOOK")+"  ·  "+songs.length()+" SONGS SAVED",11,green,true);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=20; body.addView(label,lp);
         LinearLayout list=column(); ScrollView scroll=new ScrollView(this); scroll.addView(list);
         LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,0,1); slp.topMargin=8; body.addView(scroll,slp);
@@ -281,10 +291,15 @@ public class MainActivity extends Activity {
             list.removeAllViews(); String q=search.getText().toString().toLowerCase();
             for(int i=songs.length()-1;i>=0;i--) try {
                 JSONObject song=songs.getJSONObject(i); String title=song.optString("title"), artist=song.optString("artist");
+                if(favoritesOnly && !song.optBoolean("favorite",false)) continue;
                 if(!title.toLowerCase().contains(q)&&!artist.toLowerCase().contains(q)) continue;
                 LinearLayout card=column(); pad(card,16); card.setBackground(shape(panel,18));
-                card.addView(text(title,17,Color.WHITE,true)); card.addView(text(artist,12,0xff9baabd,false));
+                card.addView(text((song.optBoolean("favorite",false)?"★  ":"")+title,17,song.optBoolean("favorite",false)?green:Color.WHITE,true));
+                card.addView(text(artist,12,0xff9baabd,false));
                 card.setOnClickListener(v->{activeSong=song; transpose=0; showSongDetail();});
+                card.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle("Remove song?")
+                    .setMessage("Remove "+title+" from your offline songbook?")
+                    .setNegativeButton("CANCEL",null).setPositiveButton("REMOVE",(d,w)->{removeSong(song);showSongs();}).show();return true;});
                 LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2); cp.bottomMargin=9; list.addView(card,cp);
             } catch(Exception ignored) {}
             if(list.getChildCount()==0){ TextView empty=text(songs.length()==0?"Your songbook is empty. Add a chord sheet to start.":"No matching songs found.",14,0xff9baabd,false);
@@ -292,6 +307,14 @@ public class MainActivity extends Activity {
         };
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void onTextChanged(CharSequence s,int st,int before,int count){refresh.run();} public void afterTextChanged(Editable e){}});
         refresh.run();
+    }
+    private void removeSong(JSONObject target) {
+        JSONArray next=new JSONArray();
+        for(int i=0;i<songs.length();i++) {
+            JSONObject item=songs.optJSONObject(i);
+            if(item!=target) next.put(item);
+        }
+        songs=next; saveSongs();
     }
     private void addSongDialog() {
         LinearLayout form=column(); form.setPadding(4,4,4,4);
@@ -315,13 +338,28 @@ public class MainActivity extends Activity {
         controls.addView(key,new LinearLayout.LayoutParams(0,-2,2));
         controls.addView(button("+",green,()->{transpose++;renderSong();}),new LinearLayout.LayoutParams(0,-2,1));
         body.addView(controls);
+        TextView favorite=button(activeSong.optBoolean("favorite",false)?"★  FAVORITED":"☆  ADD FAVORITE",
+            activeSong.optBoolean("favorite",false)?green:blue,()->{
+                try{activeSong.put("favorite",!activeSong.optBoolean("favorite",false));saveSongs();showSongDetail();}
+                catch(Exception ignored){}
+            });
+        LinearLayout.LayoutParams favp=new LinearLayout.LayoutParams(-1,-2);favp.topMargin=8;body.addView(favorite,favp);
         ScrollView sc=new ScrollView(this); TextView sheet=text("",18,Color.WHITE,false); sheet.setLineSpacing(5,1.1f); pad(sheet,16); sheet.setBackground(shape(panel,18));
         sc.addView(sheet); LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,0,1); sp.topMargin=12; body.addView(sc,sp);
-        sheet.setText(transposed(activeSong.optString("lyrics"),transpose));
+        sheet.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
         LinearLayout actions=row();
         actions.addView(button("BACK",blue,()->showSongs()),new LinearLayout.LayoutParams(0,-2,1));
         actions.addView(button("USE IN PERFORMANCE",green,()->showPerformance()),new LinearLayout.LayoutParams(0,-2,2));
         LinearLayout.LayoutParams xp=new LinearLayout.LayoutParams(-1,-2); xp.topMargin=10; body.addView(actions,xp);
+    }
+    private SpannableString highlightChords(String source) {
+        SpannableString styled=new SpannableString(source);
+        Matcher m=Pattern.compile("\\[[A-G](?:#|b)?(?:m|maj7|m7|7|sus2|sus4|dim|aug|add9)?(?:/[A-G](?:#|b)?)?\\]").matcher(source);
+        while(m.find()) {
+            styled.setSpan(new ForegroundColorSpan(green),m.start(),m.end(),0);
+            styled.setSpan(new StyleSpan(Typeface.BOLD),m.start(),m.end(),0);
+        }
+        return styled;
     }
     private String transposed(String source,int steps) {
         Pattern pattern=Pattern.compile("\\[([A-G](?:#|b)?(?:m|maj7|m7|7|sus2|sus4|dim|aug|add9)?(?:/[A-G](?:#|b)?)?)\\]");
@@ -392,6 +430,7 @@ public class MainActivity extends Activity {
         base("Performance mode","Song display for rehearsal and live playing.",2);
         if(activeSong==null){TextView empty=text("Open a song from SONGS and tap USE IN PERFORMANCE.",15,0xffc3cede,false);empty.setGravity(Gravity.CENTER);pad(empty,25);empty.setBackground(shape(panel,20));body.addView(empty,new LinearLayout.LayoutParams(-1,0,1));}
         else {TextView name=text(activeSong.optString("title"),22,green,true);body.addView(name);TextView lyrics=text(transposed(activeSong.optString("lyrics"),transpose),18,Color.WHITE,false);lyrics.setLineSpacing(6,1.1f);pad(lyrics,16);
+            lyrics.setText(highlightChords(transposed(activeSong.optString("lyrics"),transpose)));
             ScrollView sc=new ScrollView(this);sc.addView(lyrics);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1);lp.topMargin=12;body.addView(sc,lp);}
         LinearLayout controls=row();controls.addView(button("SONGBOOK",blue,()->showSongs()),new LinearLayout.LayoutParams(0,-2,1));
         controls.addView(button("G3n REMOTE",green,()->showRemote()),new LinearLayout.LayoutParams(0,-2,1));
