@@ -222,7 +222,8 @@ public class MainActivity extends Activity {
             return false;
         }
     }
-\n    @Override protected void onDestroy() {
+
+    @Override protected void onDestroy() {
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
         super.onDestroy();
