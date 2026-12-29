@@ -23,7 +23,7 @@ public class MainActivity extends Activity {
     private LinearLayout body;
     private SharedPreferences prefs;
     private JSONArray songs;
-    private int transpose = 0, bank = 1, selectedPatch = 1;
+    private int transpose = 0, bank = 1, selectedPatch = 1, bpm = 120;\n    private long lastTapTime = 0;\n    private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
 
     @Override public void onCreate(Bundle state) {
@@ -157,12 +157,28 @@ public class MainActivity extends Activity {
         banks.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         banks.addView(button("›",blue,()->changeBank(1)));
         LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=18;body.addView(banks,bp);
+        LinearLayout tempo=row(); TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",13,green,true); bpmView.setGravity(Gravity.CENTER);
+        tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
+        tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=14;body.addView(tempo,tp);
+        TextView fsLabel=text("STOMP / FOOTSWITCH",11,green,true);LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-1,-2);flp.topMargin=18;body.addView(fsLabel,flp);
+        LinearLayout stompRow=row(); stompRow.setGravity(Gravity.CENTER);
+        for(int i=0;i<3;i++){final int n=i;TextView pedal=text((stompOn[i]?"● ON":"○ OFF")+"\\nSTOMP "+(i+1),12,stompOn[i]?green:0xffc3cede,true);
+            pedal.setGravity(Gravity.CENTER);pad(pedal,12);pedal.setBackground(shape(panel,18));pedal.setOnClickListener(v->toggleStomp(n));
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(3,8,3,0);stompRow.addView(pedal,pp);}
+        body.addView(stompRow);
+        LinearLayout fsRow=row();fsRow.setGravity(Gravity.CENTER);
+        for(int i=0;i<3;i++){final int n=i;TextView fs=button("FS"+(i+1),stompOn[i]?green:blue,()->toggleStomp(n));
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMargins(3,8,3,0);fsRow.addView(fs,fp);}
+        body.addView(fsRow);
         for(int i=1;i<=3;i++){final int p=i;TextView patch=text((selectedPatch==i?"●  ":"○  ")+"PATCH 0"+i+"     —     NOT LOADED",14,selectedPatch==i?green:0xffd7e2ee,true);
             pad(patch,18);patch.setBackground(shape(panel,18));patch.setOnClickListener(v->{selectedPatch=p;showRemote();});
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.topMargin=10;body.addView(patch,pp);}
-        TextView note=text("Bank selector wraps from 50 back to 1. Patch selection here is a local UI preview; actual pedal switching needs the G3n USB MIDI protocol.",12,0xff9baabd,false);
+        TextView note=text("Bank, tempo and stomp indicators are currently local previews. Actual pedal switching and effect toggling need the G3n USB MIDI protocol.",12,0xff9baabd,false);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=20;body.addView(note,np);
     }
+    private void toggleStomp(int index){stompOn[index]=!stompOn[index];showRemote();}
+    private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;showRemote();}
     private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();showRemote();}
     private void showPerformance() {
         base("Performance mode","Song display for rehearsal and live playing.",2);
