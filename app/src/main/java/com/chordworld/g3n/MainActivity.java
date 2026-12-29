@@ -519,6 +519,9 @@ public class MainActivity extends Activity {
         }
         onlineSearching=false;
         showLive();
+        // If the WebView already exists, explicitly navigate it to the new query.
+        // Rebuilding the controller alone does not load a changed chordWebUrl.
+        if(chordWebView!=null) chordWebView.post(()->chordWebView.loadUrl(chordWebUrl));
     }
     private void saveOnlineResult() {
         if(onlineLyricsText.trim().isEmpty()&&onlineChordText.trim().isEmpty()){toast("No result to save yet");return;}
@@ -731,8 +734,8 @@ public class MainActivity extends Activity {
 
         // Compact G3n controller: keep the controls, remove the old status/scan/connect panels.
         LinearLayout modes=row();
-        modes.addView(button("MEMORY",pedalMode==0?green:blue,()->{pedalMode=0;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
-        modes.addView(button("STOMP",pedalMode==1?green:blue,()->{pedalMode=1;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+        modes.addView(button("MEMORY",pedalMode==0?green:blue,()->{if(pedalMode!=0){pedalMode=0;showLive();}}),new LinearLayout.LayoutParams(0,-2,1));
+        modes.addView(button("STOMP",pedalMode==1?green:blue,()->{if(pedalMode!=1){pedalMode=1;showLive();}}),new LinearLayout.LayoutParams(0,-2,1));
         body.addView(modes);
 
         if(pedalMode==0){
