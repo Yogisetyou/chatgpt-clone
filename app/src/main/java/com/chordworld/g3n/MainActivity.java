@@ -23,6 +23,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private final int bg = Color.rgb(10,14,22), panel = Color.rgb(20,28,40);
@@ -36,6 +43,11 @@ public class MainActivity extends Activity {
     private final boolean[] stompOn = {false,false,false};
     private JSONObject activeSong;
     private boolean liveScreen = false;
+    private boolean songsScreen = false;
+    private String onlineSearchText = "";
+    private String onlineSearchStatus = "Search online song titles and artists.";
+    private boolean onlineSearching = false;
+    private JSONArray onlineResults = new JSONArray();
     private UsbManager usbManager;
     private UsbDeviceConnection usbConnection;
     private UsbInterface usbMidiInterface;
@@ -275,6 +287,7 @@ public class MainActivity extends Activity {
     }
     private void showSongs() {
         liveScreen = false;
+        songsScreen = true;
         base("Your songbook","Add your own chord sheets and keep them offline.",0);
         EditText search=edit("Search saved songs or artists",1); search.setSingleLine(true); body.addView(search);
         LinearLayout filters=row();
@@ -285,6 +298,30 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-1,-2); flp.topMargin=9; body.addView(filters,flp);
         TextView add=button("+  ADD SONG",green,()->addSongDialog());
         LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2); ap.topMargin=9; body.addView(add,ap);
+        LinearLayout onlineBox=column(); pad(onlineBox,12); onlineBox.setBackground(shape(panel,18));
+        TextView onlineTitle=text("DISCOVER SONGS ONLINE",11,green,true); onlineBox.addView(onlineTitle);
+        EditText onlineInput=edit("Song title or artist name",1); onlineInput.setSingleLine(true); onlineInput.setText(onlineSearchText);
+        LinearLayout.LayoutParams oip=new LinearLayout.LayoutParams(-1,-2); oip.topMargin=8; onlineBox.addView(onlineInput,oip);
+        TextView onlineGo=button(onlineSearching?"SEARCHING…":"SEARCH ONLINE",blue,()->{
+            String q=onlineInput.getText().toString().trim();
+            if(q.isEmpty()){toast("Enter a song title or artist");return;}
+            onlineSearchText=q; searchOnlineSongs(q);
+        });
+        LinearLayout.LayoutParams ogp=new LinearLayout.LayoutParams(-1,-2); ogp.topMargin=8; onlineBox.addView(onlineGo,ogp);
+        TextView onlineStatus=text(onlineSearchStatus,11,0xff9baabd,false);
+        LinearLayout.LayoutParams osp=new LinearLayout.LayoutParams(-1,-2); osp.topMargin=7; onlineBox.addView(onlineStatus,osp);
+        LinearLayout onlineList=column();
+        for(int i=0;i<onlineResults.length();i++){
+            JSONObject result=onlineResults.optJSONObject(i); if(result==null)continue;
+            String title=result.optString("trackName","Unknown title"), artist=result.optString("artistName","Unknown artist");
+            TextView item=button(title+"\n"+artist,0xffe4edf7,()->showOnlineSong(result));
+            item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.topMargin=6;onlineList.addView(item,rp);
+        }
+        if(onlineResults.length()>0) onlineBox.addView(onlineList);
+        TextView chordWeb=button("FIND GUITAR CHORDS ON THE WEB",green,()->openChordSearch(onlineInput.getText().toString().trim()));
+        LinearLayout.LayoutParams cwp=new LinearLayout.LayoutParams(-1,-2);cwp.topMargin=8;onlineBox.addView(chordWeb,cwp);
+        LinearLayout.LayoutParams obp=new LinearLayout.LayoutParams(-1,-2);obp.topMargin=10;body.addView(onlineBox,obp);
         TextView label=text((favoritesOnly?"FAVORITES":"OFFLINE SONGBOOK")+"  ·  "+songs.length()+" SONGS SAVED",11,green,true);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=20; body.addView(label,lp);
         LinearLayout list=column(); ScrollView scroll=new ScrollView(this); scroll.addView(list);
@@ -310,6 +347,77 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void onTextChanged(CharSequence s,int st,int before,int count){refresh.run();} public void afterTextChanged(Editable e){}});
         refresh.run();
     }
+    private void searchOnlineSongs(String query) {
+        onlineSearching=true;
+        onlineSearchStatus="Searching online catalogue…";
+        onlineResults=new JSONArray();
+        if(songsScreen) showSongs();
+        new Thread(()->{
+            JSONArray found=new JSONArray();
+            String message="No matching songs found.";
+            HttpURLConnection connection=null;
+            try {
+                String encoded=URLEncoder.encode(query,"UTF-8");
+                URL url=new URL("https://lrclib.net/api/search?q="+encoded);
+                connection=(HttpURLConnection)url.openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(15000);
+                connection.setRequestProperty("User-Agent","ChordWorldG3nEdition/1.7 (https://github.com/Yogisetyou/chatgpt-clone)");
+                connection.setRequestProperty("Accept","application/json");
+                int code=connection.getResponseCode();
+                InputStream stream=code>=200&&code<300?connection.getInputStream():connection.getErrorStream();
+                if(code>=200&&code<300&&stream!=null) {
+                    BufferedReader reader=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
+                    StringBuilder json=new StringBuilder(); String line;
+                    while((line=reader.readLine())!=null)json.append(line);
+                    reader.close();
+                    found=new JSONArray(json.toString());
+                    message=found.length()+" online result(s). Tap a song to preview or save offline.";
+                } else if(code==429) message="Online search is busy. Wait a moment and try again.";
+                else message="Online catalogue unavailable (HTTP "+code+"). Try again later.";
+            } catch(Exception e) {
+                message="Can't reach online catalogue. Check your internet connection.";
+            } finally { if(connection!=null)connection.disconnect(); }
+            JSONArray results=found; String status=message;
+            runOnUiThread(()->{
+                onlineResults=results; onlineSearchStatus=status; onlineSearching=false;
+                if(songsScreen) showSongs();
+            });
+        }).start();
+    }
+    private void showOnlineSong(JSONObject result) {
+        songsScreen=false; liveScreen=false;
+        String title=result.optString("trackName","Unknown title");
+        String artist=result.optString("artistName","Unknown artist");
+        String lyrics=result.optString("plainLyrics","");
+        if(lyrics.isEmpty()) lyrics=result.optString("syncedLyrics","");
+        lyrics=lyrics.replaceAll("\\[\\d{2}:\\d{2}\\.\\d{2}\\]\\s?","");
+        final String songLyrics=lyrics;
+        base(title,"ONLINE RESULT  ·  "+artist,0);
+        TextView source=text("Lyrics supplied by LRCLIB. Chord arrangements may not be included.",11,0xff9baabd,false);
+        body.addView(source);
+        ScrollView scroll=new ScrollView(this);
+        TextView sheet=text(songLyrics.isEmpty()?"No lyrics text is available for this result.":songLyrics,16,Color.WHITE,false);
+        sheet.setLineSpacing(4,1.05f);pad(sheet,14);sheet.setBackground(shape(panel,16));scroll.addView(sheet);
+        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,0,1);slp.topMargin=10;body.addView(scroll,slp);
+        TextView save=button("SAVE TO OFFLINE SONGBOOK",green,()->{
+            if(songLyrics.trim().isEmpty()){toast("No lyrics available to save");return;}
+            JSONObject song=new JSONObject();
+            try{song.put("title",title);song.put("artist",artist);song.put("lyrics",songLyrics);song.put("source","LRCLIB");songs.put(song);saveSongs();activeSong=song;transpose=0;toast("Saved to offline songbook");showSongDetail();}
+            catch(Exception e){toast("Couldn't save this song");}
+        });
+        LinearLayout.LayoutParams svp=new LinearLayout.LayoutParams(-1,-2);svp.topMargin=10;body.addView(save,svp);
+        TextView back=button("BACK TO SONG SEARCH",blue,()->showSongs());
+        LinearLayout.LayoutParams bkp=new LinearLayout.LayoutParams(-1,-2);bkp.topMargin=8;body.addView(back,bkp);
+    }
+    private void openChordSearch(String query) {
+        if(query==null||query.trim().isEmpty()){toast("Enter a song title or artist first");return;}
+        try {
+            String q=URLEncoder.encode("guitar chord "+query+" site:chordtela.com OR site:chords.web.id","UTF-8");
+            startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.google.com/search?q="+q)));
+        } catch(Exception e){toast("Couldn't open chord search");}
+    }
     private void removeSong(JSONObject target) {
         JSONArray next=new JSONArray();
         for(int i=0;i<songs.length();i++) {
@@ -333,6 +441,7 @@ public class MainActivity extends Activity {
     }
     private void showSongDetail() {
         liveScreen = false;
+        songsScreen = false;
         if(activeSong==null){showSongs();return;}
         base(activeSong.optString("title"),activeSong.optString("artist")+"  ·  OFFLINE SONG",0);
         LinearLayout controls=row();
@@ -383,6 +492,7 @@ public class MainActivity extends Activity {
     private void renderSong(){showSongDetail();}
     private void showRemote() {
         liveScreen = false;
+        songsScreen = false;
         base("G3n Remote","USB MIDI · Zoom SysEx handshake and live pedal status.",1);
         int statusColor=usbConnection!=null?green:0xffffbd69;
         TextView status=text("●  "+usbStatus,12,statusColor,true); pad(status,14); status.setBackground(shape(panel,18)); body.addView(status);
@@ -433,6 +543,7 @@ public class MainActivity extends Activity {
     private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();refreshCurrentScreen();}
     private void showLive() {
         liveScreen = true;
+        songsScreen = false;
         base("Live session","SONGBOOK + ZOOM G3n CONTROLS · ONE SCREEN",2);
         ScrollView page=new ScrollView(this);
         LinearLayout content=column();
