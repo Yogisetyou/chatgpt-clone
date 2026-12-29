@@ -702,7 +702,43 @@ public class MainActivity extends Activity {
     private WebView chordWebView;
     private void showLive() {
         liveScreen=true; songsScreen=false;
-        base("Chord + Lyrics","SEARCH LAGU · CHORD DAN LIRIK DALAM SATU PREVIEW",2);
+        base("Chord + Lyrics","",2);
+
+        // Compact G3n controller: keep the controls, remove the old status/scan/connect panels.
+        LinearLayout modes=row();
+        modes.addView(button("MEMORY",pedalMode==0?green:blue,()->{pedalMode=0;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+        modes.addView(button("STOMP",pedalMode==1?green:blue,()->{pedalMode=1;showLive();}),new LinearLayout.LayoutParams(0,-2,1));
+        body.addView(modes);
+
+        if(pedalMode==0){
+            LinearLayout banks=row(); banks.setGravity(Gravity.CENTER);
+            banks.addView(button("BANK −",blue,()->changeBank(-1)),new LinearLayout.LayoutParams(0,-2,1));
+            TextView bankView=text(String.format(java.util.Locale.US,"BANK %02d / 50",bank),13,Color.WHITE,true);
+            bankView.setGravity(Gravity.CENTER);
+            banks.addView(bankView,new LinearLayout.LayoutParams(0,-2,1));
+            banks.addView(button("BANK +",blue,()->changeBank(1)),new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=5;body.addView(banks,bp);
+            LinearLayout patches=row(); patches.setGravity(Gravity.CENTER);
+            for(int i=0;i<3;i++){
+                final int slot=i; int patchNo=(bank-1)*3+i+1;
+                TextView p=button("FS"+(i+1)+"  ·  "+String.format(java.util.Locale.US,"%03d",patchNo),selectedSlot==i?green:blue,()->selectMemoryPatch(slot));
+                LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(3,4,3,0);patches.addView(p,pp);
+            }
+            body.addView(patches);
+        } else {
+            LinearLayout fs=row(); fs.setGravity(Gravity.CENTER);
+            for(int i=0;i<3;i++){
+                final int n=i;
+                TextView f=button((stompOn[i]?"● ON":"○ OFF")+"  FS"+(i+1),stompOn[i]?green:blue,()->toggleStomp(n));
+                LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMargins(3,4,3,0);fs.addView(f,fp);
+            }
+            body.addView(fs);
+        }
+        LinearLayout tempo=row();
+        TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",11,green,true);bpmView.setGravity(Gravity.CENTER);
+        tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));
+        tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=5;body.addView(tempo,tp);
 
         LinearLayout searchRow=row();
         unifiedSearchInput=edit("Judul lagu atau nama band",1);
@@ -712,27 +748,19 @@ public class MainActivity extends Activity {
         TextView go=button("SEARCH",green,()->{
             String q=unifiedSearchInput.getText().toString().trim();
             if(q.isEmpty()){toast("Masukkan judul lagu atau nama band");return;}
-            onlineSearchText=q;
-            searchOnlineSongs(q);
+            onlineSearchText=q; searchOnlineSongs(q);
         });
-        LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(-2,-2);
-        gp.leftMargin=7;
-        searchRow.addView(go,gp);
-        body.addView(searchRow);
+        LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(-2,-2);gp.leftMargin=7;searchRow.addView(go,gp);
+        LinearLayout.LayoutParams srp=new LinearLayout.LayoutParams(-1,-2);srp.topMargin=7;body.addView(searchRow,srp);
 
         unifiedSearchStatus=text(onlineSearchStatus,10,0xff9baabd,false);
-        LinearLayout.LayoutParams usp=new LinearLayout.LayoutParams(-1,-2);
-        usp.topMargin=6;
-        body.addView(unifiedSearchStatus,usp);
+        LinearLayout.LayoutParams usp=new LinearLayout.LayoutParams(-1,-2);usp.topMargin=3;body.addView(unifiedSearchStatus,usp);
 
         chordWebView=new WebView(this);
         chordWebView.setBackgroundColor(panel);
         WebSettings ws=chordWebView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setLoadsImagesAutomatically(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        ws.setSupportMultipleWindows(false);
+        ws.setJavaScriptEnabled(true);ws.setDomStorageEnabled(true);ws.setLoadsImagesAutomatically(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);ws.setSupportMultipleWindows(false);
         android.webkit.CookieManager.getInstance().setAcceptCookie(true);
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(chordWebView,true);
         chordWebView.setWebChromeClient(new WebChromeClient());
@@ -741,23 +769,20 @@ public class MainActivity extends Activity {
                 return url==null || !(url.startsWith("http://") || url.startsWith("https://"));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view,android.webkit.WebResourceRequest request){
-                android.net.Uri uri=request.getUrl();
-                String scheme=uri.getScheme();
+                android.net.Uri uri=request.getUrl();String scheme=uri.getScheme();
                 return scheme==null || !(scheme.equals("http") || scheme.equals("https"));
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
                 chordWebUrl=url;
                 onlineSearchStatus=url!=null && url.contains("google.")
-                    ? "Google Search aktif di dalam ChordWorld · buka hasil chord + lirik di sini."
-                    : "Halaman lagu dibuka di preview ChordWorld.";
+                    ? "Google Search di dalam ChordWorld."
+                    : "Halaman lagu dibuka di preview.";
                 if(unifiedSearchStatus!=null)unifiedSearchStatus.setText(onlineSearchStatus);
             }
         });
         LinearLayout.LayoutParams wvp=new LinearLayout.LayoutParams(-1,0,1);
-        wvp.topMargin=8;
-        chordWebView.setMinimumHeight(0);
-        body.addView(chordWebView,wvp);
-        if(!chordWebUrl.isEmpty()) chordWebView.loadUrl(chordWebUrl);
+        wvp.topMargin=5;chordWebView.setMinimumHeight(0);body.addView(chordWebView,wvp);
+        if(!chordWebUrl.isEmpty())chordWebView.loadUrl(chordWebUrl);
         else chordWebView.loadDataWithBaseURL(null,
             "<html><body style='background:#141c28;color:#9baabd;font-family:sans-serif;padding:24px'>Cari lagu atau band. Hasil chord dan lirik akan tampil di area ini.</body></html>",
             "text/html","UTF-8",null);
