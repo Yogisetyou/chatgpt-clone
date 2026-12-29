@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.app.PendingIntent;
 import android.content.*;
 import android.hardware.usb.*;
+import java.io.ByteArrayOutputStream;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -38,6 +39,8 @@ public class MainActivity extends Activity {
     private String usbDeviceLabel = "";
     private static final String USB_PERMISSION = "com.chordworld.g3n.USB_PERMISSION";
     private BroadcastReceiver usbReceiver;
+    private int pedalPatchCount=0, pedalPatchSize=0, pedalBankSize=0, pedalCurrentPatch=0;
+    private int midiBank=0, midiProgram=-1;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -143,7 +146,83 @@ public class MainActivity extends Activity {
         }
         usbConnection=null; usbMidiInterface=null; usbMidiIn=null; usbMidiOut=null;
     }
-    @Override protected void onDestroy() {
+
+    private boolean sendUsbMidiSysEx(byte[] body) {
+        if (usbConnection==null || usbMidiOut==null) return false;
+        byte[] msg=new byte[body.length+2]; msg[0]=(byte)0xF0;
+        System.arraycopy(body,0,msg,1,body.length); msg[msg.length-1]=(byte)0xF7;
+        ByteArrayOutputStream packets=new ByteArrayOutputStream();
+        for (int i=0;i<msg.length;) {
+            int remain=msg.length-i, n=Math.min(3,remain), cin=(remain>3)?4:(n==1?5:n==2?6:7);
+            packets.write(cin);
+            for(int j=0;j<3;j++) packets.write(j<n?(msg[i+j]&255):0);
+            i+=n;
+        }
+        byte[] data=packets.toByteArray();
+        int sent=usbConnection.bulkTransfer(usbMidiOut,data,data.length,1000);
+        return sent==data.length;
+    }
+    private byte[] readUsbMidiSysEx(int timeoutMs) {
+        if (usbConnection==null || usbMidiIn==null) return null;
+        long end=System.currentTimeMillis()+timeoutMs;
+        ByteArrayOutputStream sx=new ByteArrayOutputStream();
+        byte[] buf=new byte[64];
+        while(System.currentTimeMillis()<end) {
+            int n=usbConnection.bulkTransfer(usbMidiIn,buf,buf.length,100);
+            if(n<=0) continue;
+            for(int p=0;p+3<n;p+=4) {
+                int cin=buf[p]&15, count=cin==5?1:cin==6?2:cin==7||cin==4?3:0;
+                if(count==0) continue;
+                for(int k=1;k<=count;k++) {
+                    int v=buf[p+k]&255;
+                    if(v==0xF0) sx.reset();
+                    if(sx.size()<65536) sx.write(v);
+                    if(v==0xF7) return sx.toByteArray();
+                }
+            }
+        }
+        return null;
+    }
+    private byte[] requestUsbSysEx(byte[] body, int timeoutMs) {
+        if(!sendUsbMidiSysEx(body)) return null;
+        return readUsbMidiSysEx(timeoutMs);
+    }
+    private boolean connectAndReadPedal() {
+        try {
+            if(!sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x50})) return false;
+            try { Thread.sleep(60); } catch(InterruptedException ignored) {}
+            byte[] reply=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x44},1800);
+            if(reply==null || reply.length<14 || (reply[4]&255)!=0x43) {
+                usbStatus="USB OPEN — PEDAL DID NOT ANSWER";
+                return false;
+            }
+            pedalPatchCount=((reply[6]&0x7F)<<7)|(reply[5]&0x7F);
+            pedalPatchSize=((reply[8]&0x7F)<<7)|(reply[7]&0x7F);
+            if(reply.length>13) pedalBankSize=((reply[12]&0x7F)<<7)|(reply[11]&0x7F);
+            if(pedalBankSize<=0) pedalBankSize=3;
+            sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x33});
+            midiBank=0; midiProgram=-1;
+            long until=System.currentTimeMillis()+700;
+            byte[] packet=new byte[64];
+            while(System.currentTimeMillis()<until && usbConnection!=null) {
+                int n=usbConnection.bulkTransfer(usbMidiIn,packet,packet.length,100);
+                if(n<4) continue;
+                for(int p=0;p+3<n;p+=4) {
+                    int cin=packet[p]&15;
+                    int a=packet[p+1]&255, b=packet[p+2]&255, c=packet[p+3]&255;
+                    if(cin==0xB && a==0xB0 && b==32) midiBank=c;
+                    else if(cin==0xC && a==0xC0) midiProgram=b;
+                }
+            }
+            if(midiProgram>=0) pedalCurrentPatch=midiBank*pedalBankSize+midiProgram+1;
+            usbStatus="ZOOM PEDAL RESPONDING";
+            return true;
+        } catch(Exception e) {
+            usbStatus="MIDI HANDSHAKE ERROR: "+e.getClass().getSimpleName();
+            return false;
+        }
+    }
+\n    @Override protected void onDestroy() {
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
         super.onDestroy();
@@ -261,11 +340,24 @@ public class MainActivity extends Activity {
     private int noteIndex(String n){String[] a={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};String[] b={"Db","Eb","Gb","Ab","Bb"};int[] bi={1,3,6,8,10};for(int i=0;i<a.length;i++)if(a[i].equals(n))return i;for(int i=0;i<b.length;i++)if(b[i].equals(n))return bi[i];return -1;}
     private void renderSong(){showSongDetail();}
     private void showRemote() {
-        base("G3n Remote","Pedal dashboard · USB MIDI connection is not active yet.",1);
+        base("G3n Remote","USB MIDI · Zoom SysEx handshake and live pedal status.",1);
         int statusColor=usbConnection!=null?green:0xffffbd69;
         TextView status=text("●  "+usbStatus,12,statusColor,true); pad(status,14); status.setBackground(shape(panel,18)); body.addView(status);
         if (!usbDeviceLabel.isEmpty()) { TextView device=text(usbDeviceLabel,11,0xff9baabd,false); LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,-2); dp.topMargin=5; body.addView(device,dp); }
         TextView scan=button("SCAN USB / OTG",blue,()->scanUsb()); LinearLayout.LayoutParams scanp=new LinearLayout.LayoutParams(-1,-2); scanp.topMargin=8; body.addView(scan,scanp);
+        TextView connect=button("CONNECT & READ PEDAL",green,()->{
+            if(usbConnection==null){toast("Connect Zoom G3n with OTG first");return;}
+            usbStatus="SENDING ZOOM SYSEX HANDSHAKE…"; showRemote();
+            new Thread(()->{
+                boolean ok=connectAndReadPedal();
+                runOnUiThread(()->{showRemote();toast(ok?"Zoom G3n responded":"No valid pedal reply yet");});
+            }).start();
+        }); LinearLayout.LayoutParams conp=new LinearLayout.LayoutParams(-1,-2); conp.topMargin=8; body.addView(connect,conp);
+        if(pedalPatchCount>0) {
+            TextView info=text("PEDAL ONLINE  ·  "+pedalPatchCount+" PATCHES  ·  "+pedalPatchSize+" BYTES/PATCH  ·  "+pedalBankSize+" PATCHES/BANK",11,green,true);
+            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2); ip.topMargin=10; body.addView(info,ip);
+            if(pedalCurrentPatch>0) { TextView current=text("CURRENT PATCH  "+pedalCurrentPatch,16,Color.WHITE,true); LinearLayout.LayoutParams curp=new LinearLayout.LayoutParams(-1,-2); curp.topMargin=5; body.addView(current,curp); }
+        }
         LinearLayout banks=row(); banks.setGravity(Gravity.CENTER);
         banks.addView(button("‹",blue,()->changeBank(-1)));
         TextView b=text(String.format(java.util.Locale.US,"BANK  %02d / 50",bank),19,Color.WHITE,true); b.setGravity(Gravity.CENTER);
@@ -289,7 +381,7 @@ public class MainActivity extends Activity {
         for(int i=1;i<=3;i++){final int p=i;TextView patch=text((selectedPatch==i?"●  ":"○  ")+"PATCH 0"+i+"     —     NOT LOADED",14,selectedPatch==i?green:0xffd7e2ee,true);
             pad(patch,18);patch.setBackground(shape(panel,18));patch.setOnClickListener(v->{selectedPatch=p;showRemote();});
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.topMargin=10;body.addView(patch,pp);}
-        TextView note=text("USB detection opens the MIDI streaming interface when available. Bank, patch, tempo and stomp controls remain preview-only until the G3n SysEx handshake and command replies are implemented and verified.",12,0xff9baabd,false);
+        TextView note=text("This build sends the Zoom editor handshake and reads pedal storage information/current patch when the device replies. Patch switching and live stomp editing are not enabled until confirmed on your physical G3n.",12,0xff9baabd,false);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,-2);np.topMargin=20;body.addView(note,np);
     }
     private void toggleStomp(int index){stompOn[index]=!stompOn[index];showRemote();}
