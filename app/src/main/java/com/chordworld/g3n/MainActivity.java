@@ -48,6 +48,11 @@ public class MainActivity extends Activity {
     private String onlineSearchStatus = "Search once for song lyrics and guitar chord charts.";
     private boolean onlineSearching = false;
     private JSONArray onlineResults = new JSONArray();
+    private String onlinePreviewText = "";
+    private String onlineSearchTitle = "";
+    private String onlineSearchArtist = "";
+    private String onlineLyricsText = "";
+    private String onlineChordText = "";
     private UsbManager usbManager;
     private UsbDeviceConnection usbConnection;
     private UsbInterface usbMidiInterface;
@@ -349,44 +354,110 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void onTextChanged(CharSequence s,int st,int before,int count){refresh.run();} public void afterTextChanged(Editable e){}});
         refresh.run();
     }
+    private String httpGet(String address) {
+        HttpURLConnection c=null;
+        try {
+            c=(HttpURLConnection)new URL(address).openConnection();
+            c.setRequestMethod("GET");c.setConnectTimeout(9000);c.setReadTimeout(12000);
+            c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+            c.setRequestProperty("Accept","application/json,text/html,*/*");
+            int code=c.getResponseCode();InputStream in=code>=200&&code<300?c.getInputStream():c.getErrorStream();
+            if(in==null)return "";
+            BufferedReader br=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8));
+            StringBuilder out=new StringBuilder();String line;while((line=br.readLine())!=null){out.append(line).append('\\n');if(out.length()>1800000)break;}
+            br.close();return code>=200&&code<300?out.toString():"";
+        } catch(Exception e){return "";} finally{if(c!=null)c.disconnect();}
+    }
+    private String cleanWebText(String html) {
+        if(html==null)return "";
+        String x=html.replaceAll("(?is)<script[^>]*>.*?</script>"," ").replaceAll("(?is)<style[^>]*>.*?</style>"," ");
+        x=x.replaceAll("(?i)<br\\s*/?>","\\n").replaceAll("(?i)</p>|</div>|</li>|</tr>","\\n");
+        x=x.replaceAll("<[^>]+>"," ");
+        x=x.replace("&amp;","&").replace("&quot;","\"").replace("&#39;","'").replace("&nbsp;"," ").replace("&lt;","<").replace("&gt;",">");
+        x=x.replaceAll("[ \\t]+"," ").replaceAll("\\n[ \\t]+","\\n").trim();
+        return x;
+    }
+    private String findChordChart(String query) {
+        try {
+            String q=URLEncoder.encode(query+" guitar chords lyrics chordtela OR chords.web.id OR ultimate-guitar","UTF-8");
+            String html=httpGet("https://www.google.com/search?q="+q+"&num=8");
+            java.util.regex.Matcher m=Pattern.compile("https?://[^\\\"& ]+").matcher(html);
+            java.util.LinkedHashSet<String> urls=new java.util.LinkedHashSet<>();
+            while(m.find()){
+                String u=m.group().replace("&amp;","&");
+                if((u.contains("chordtela.com")||u.contains("chords.web.id")||u.contains("ultimate-guitar.com"))&&!u.contains("google.com"))urls.add(u);
+                if(urls.size()>=5)break;
+            }
+            for(String u:urls){
+                String page=httpGet(u);
+                if(page.length()<500)continue;
+                String plain=cleanWebText(page);
+                java.util.regex.Matcher cm=Pattern.compile("(?m)^.{0,90}(?:[A-G](?:#|b)?m?(?:7|sus4|sus2|maj7)?)(?:\\s{1,5}[A-G](?:#|b)?m?(?:7|sus4|sus2|maj7)?){2,}.{0,90}$").matcher(plain);
+                StringBuilder excerpt=new StringBuilder();
+                int count=0;
+                while(cm.find()&&count<45){excerpt.append(cm.group().trim()).append('\\n');count++;}
+                if(excerpt.length()>80)return excerpt.toString().trim();
+                if(plain.length()>2500)return plain.substring(0,Math.min(6500,plain.length()));
+            }
+            if(!html.isEmpty()){
+                String snippets=cleanWebText(html);
+                if(snippets.length()>250)return "Found chord-search pages, but the chart provider blocked automatic reading. Search results were located; no verified chord sheet could be extracted.";
+            }
+        }catch(Exception ignored){}
+        return "";
+    }
     private void searchOnlineSongs(String query) {
-        onlineSearching=true;
-        onlineSearchStatus="Searching online catalogue…";
-        onlineResults=new JSONArray();
-        if(songsScreen) showSongs();
+        onlineSearching=true;onlineSearchStatus="Searching lyric catalogues and chord sources…";
+        onlineLyricsText="";onlineChordText="";onlinePreviewText="Searching…";onlineSearchTitle=query;onlineSearchArtist="";
+        showLive();
         new Thread(()->{
-            JSONArray found=new JSONArray();
-            String message="No matching songs found.";
-            HttpURLConnection connection=null;
-            try {
+            String lyrics="",title=query,artist="",lyricSource="";
+            try{
                 String encoded=URLEncoder.encode(query,"UTF-8");
-                URL url=new URL("https://lrclib.net/api/search?q="+encoded);
-                connection=(HttpURLConnection)url.openConnection();
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(15000);
-                connection.setRequestProperty("User-Agent","ChordWorldG3nEdition/1.7 (https://github.com/Yogisetyou/chatgpt-clone)");
-                connection.setRequestProperty("Accept","application/json");
-                int code=connection.getResponseCode();
-                InputStream stream=code>=200&&code<300?connection.getInputStream():connection.getErrorStream();
-                if(code>=200&&code<300&&stream!=null) {
-                    BufferedReader reader=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
-                    StringBuilder json=new StringBuilder(); String line;
-                    while((line=reader.readLine())!=null)json.append(line);
-                    reader.close();
-                    found=new JSONArray(json.toString());
-                    message=found.length()+" lyric result(s). Chord charts use the web link below.";
-                } else if(code==429) message="Online search is busy. Wait a moment and try again.";
-                else message="Online catalogue unavailable (HTTP "+code+"). Try again later.";
-            } catch(Exception e) {
-                message="Can't reach online catalogue. Check your internet connection.";
-            } finally { if(connection!=null)connection.disconnect(); }
-            JSONArray results=found; String status=message;
+                String json=httpGet("https://lrclib.net/api/search?q="+encoded);
+                if(!json.isEmpty()){
+                    JSONArray arr=new JSONArray(json);
+                    for(int i=0;i<arr.length();i++){
+                        JSONObject o=arr.optJSONObject(i);if(o==null)continue;
+                        String p=o.optString("plainLyrics","");if(p.isEmpty())p=o.optString("syncedLyrics","");
+                        p=p.replaceAll("\\[\\d{2}:\\d{2}\\.\\d{2}\\]\\s?","");
+                        if(!p.trim().isEmpty()){lyrics=p;title=o.optString("trackName",query);artist=o.optString("artistName","");lyricSource="LRCLIB";break;}
+                    }
+                }
+            }catch(Exception ignored){}
+            if(lyrics.isEmpty()){
+                String[] parts=query.split("\\s+-\\s+",2);
+                if(parts.length==2){
+                    try{
+                        String u="https://api.lyrics.ovh/v1/"+URLEncoder.encode(parts[1],"UTF-8")+"/"+URLEncoder.encode(parts[0],"UTF-8");
+                        JSONObject o=new JSONObject(httpGet(u));lyrics=o.optString("lyrics","");if(!lyrics.isEmpty()){title=parts[0];artist=parts[1];lyricSource="Lyrics.ovh";}
+                    }catch(Exception ignored){}
+                }
+            }
+            String chord=findChordChart(query);
+            StringBuilder preview=new StringBuilder();
+            preview.append("LYRICS\\n");
+            preview.append(lyrics.isEmpty()?"No lyric text was returned by the lyric catalogues checked.":lyrics);
+            preview.append("\\n\\nGUITAR CHORDS\\n");
+            preview.append(chord.isEmpty()?"No readable chord chart was found automatically for this search. Try adding the artist name or exact song title.":chord);
+            String finalLyrics=lyrics,finalChord=chord,finalTitle=title,finalArtist=artist,finalSource=lyricSource,finalPreview=preview.toString();
             runOnUiThread(()->{
-                onlineResults=results; onlineSearchStatus=status; onlineSearching=false;
-                if(songsScreen) showSongs();
+                onlineLyricsText=finalLyrics;onlineChordText=finalChord;onlineSearchTitle=finalTitle;onlineSearchArtist=finalArtist;
+                onlinePreviewText=finalPreview;
+                int found=(finalLyrics.isEmpty()?0:1)+(finalChord.isEmpty()?0:1);
+                onlineSearchStatus=found==2?"Lyrics from "+finalSource+" + chord chart located.":found==1?(finalLyrics.isEmpty()?"Lyrics unavailable; chord lookup completed.":"Lyrics from "+finalSource+"; chord chart not readable yet."):"No verified lyrics or chord chart found from the sources checked.";
+                onlineSearching=false;showLive();
             });
         }).start();
+    }
+    private void saveOnlineResult() {
+        if(onlineLyricsText.trim().isEmpty()&&onlineChordText.trim().isEmpty()){toast("No result to save yet");return;}
+        JSONObject song=new JSONObject();
+        try{
+            song.put("title",onlineSearchTitle);song.put("artist",onlineSearchArtist);
+            song.put("lyrics",onlineLyricsText+(onlineChordText.isEmpty()?"":"\\n\\n[GUITAR CHORD CHART]\\n"+onlineChordText));
+            song.put("source","Multi-source search");songs.put(song);saveSongs();activeSong=song;transpose=0;toast("Saved combined result offline");
+        }catch(Exception e){toast("Couldn't save this result");}
     }
     private void showOnlineSong(JSONObject result) {
         songsScreen=false; liveScreen=false;
