@@ -215,39 +215,116 @@ public class MainActivity extends Activity {
         if(!sendUsbMidiSysEx(body)) return null;
         return readUsbMidiSysEx(timeoutMs);
     }
+    private byte[] unpackMidi7(byte[] packet,int offset,int packedLength,int rawLength){
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        int end=Math.min(packet.length,offset+packedLength),p=offset;
+        while(p<end&&out.size()<rawLength){
+            int mask=packet[p++]&0x7F;
+            for(int bit=6;bit>=0&&p<end&&out.size()<rawLength;bit--){
+                int v=packet[p++]&0x7F;
+                if((mask&(1<<bit))!=0)v|=0x80;
+                out.write(v);
+            }
+        }
+        byte[] result=out.toByteArray();
+        return result.length==rawLength?result:null;
+    }
+    private byte[] packMidi7(byte[] raw){
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        for(int i=0;i<raw.length;i+=7){
+            int mask=0,count=Math.min(7,raw.length-i),base=out.size();
+            out.write(0);
+            for(int j=0;j<count;j++){
+                int v=raw[i+j]&0xFF;
+                if((v&0x80)!=0)mask|=1<<(6-j);
+                out.write(v&0x7F);
+            }
+            byte[] tmp=out.toByteArray();tmp[base]=(byte)mask;
+            out.reset();out.write(tmp,0,tmp.length);
+        }
+        return out.toByteArray();
+    }
+    private byte[] downloadPatchData(int location){
+        int bs=pedalBankSize>0?pedalBankSize:3;
+        int b=location/bs,slot=location%bs;
+        byte[] reply=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x09,0x00,(byte)b,(byte)slot},2500);
+        if(reply==null||reply.length<12)return null;
+        int rawLength=((reply[9]&0x7F)<<7)|(reply[8]&0x7F);
+        int packedLength=rawLength+(rawLength/7)+1;
+        if(rawLength<=0||reply.length<10+packedLength)return null;
+        return unpackMidi7(reply,10,packedLength,rawLength);
+    }
+    private boolean uploadPatchData(int location,byte[] raw){
+        int bs=pedalBankSize>0?pedalBankSize:3;
+        int b=location/bs,slot=location%bs;
+        byte[] packed=packMidi7(raw);
+        ByteArrayOutputStream packet=new ByteArrayOutputStream();
+        packet.write(0x52);packet.write(0x00);packet.write(0x6E);packet.write(0x08);packet.write(0x00);
+        packet.write(b&0x7F);packet.write(slot&0x7F);
+        packet.write(raw.length&0x7F);packet.write((raw.length>>7)&0x7F);
+        packet.write(packed,0,packed.length);
+        java.util.zip.CRC32 crc32=new java.util.zip.CRC32();crc32.update(raw);
+        long crc=crc32.getValue()^0xFFFFFFFFL;
+        for(int i=0;i<4;i++)packet.write((int)((crc>>(7*i))&0x7F));
+        packet.write((int)((crc>>28)&0x0F));
+        if(!sendUsbMidiSysEx(packet.toByteArray()))return false;
+        return readUsbMidiSysEx(2200)!=null;
+    }
+    private boolean togglePatchEffect(int effectIndex){
+        int location=selectedPatch-1;
+        if(midiProgram>=0&&pedalBankSize>0)location=midiBank*pedalBankSize+midiProgram;
+        byte[] raw=downloadPatchData(location);
+        if(raw==null||raw.length<32)return false;
+        int fxCount=(raw[12]&0xFF)|((raw[13]&0xFF)<<8)|((raw[14]&0xFF)<<16)|((raw[15]&0xFF)<<24);
+        int marker=-1;
+        for(int i=0;i<=raw.length-4;i++){
+            if(raw[i]=='E'&&raw[i+1]=='D'&&raw[i+2]=='T'&&raw[i+3]=='B'){marker=i;break;}
+        }
+        if(marker<0||effectIndex<0||effectIndex>=fxCount||marker+8>raw.length)return false;
+        int edtLength=(raw[marker+4]&0xFF)|((raw[marker+5]&0xFF)<<8)|((raw[marker+6]&0xFF)<<16)|((raw[marker+7]&0xFF)<<24);
+        int effectByte=marker+8+effectIndex*24;
+        if(edtLength<(effectIndex+1)*24||effectByte>=raw.length)return false;
+        raw[effectByte]=(byte)(raw[effectByte]^0x01);
+        return uploadPatchData(location,raw);
+    }
     private boolean connectAndReadPedal() {
         try {
-            if(!sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x50})) return false;
-            try { Thread.sleep(60); } catch(InterruptedException ignored) {}
+            byte[] hello=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x50},1500);
+            if(hello==null){usbStatus="G3n DID NOT ANSWER INITIAL SYSEX";return false;}
+            requestUsbSysEx(new byte[]{0x7E,0x00,0x06,0x01},1200);
+            byte[] model=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x58,0x02},1500);
+            if(model!=null&&model.length>8&&(model[8]&0x7F)!=0x02){
+                usbStatus="CONNECTED DEVICE IS NOT G3n";return false;
+            }
             byte[] reply=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x44},1800);
-            if(reply==null || reply.length<14 || (reply[4]&255)!=0x43) {
-                usbStatus="USB OPEN — PEDAL DID NOT ANSWER";
-                return false;
+            if(reply==null||reply.length<14||(reply[4]&255)!=0x43){
+                usbStatus="USB OPEN — PEDAL INFO RESPONSE INVALID";return false;
             }
             pedalPatchCount=((reply[6]&0x7F)<<7)|(reply[5]&0x7F);
             pedalPatchSize=((reply[8]&0x7F)<<7)|(reply[7]&0x7F);
-            if(reply.length>13) pedalBankSize=((reply[12]&0x7F)<<7)|(reply[11]&0x7F);
-            if(pedalBankSize<=0) pedalBankSize=3;
+            if(reply.length>13)pedalBankSize=((reply[12]&0x7F)<<7)|(reply[11]&0x7F);
+            if(pedalBankSize<=0)pedalBankSize=3;
+            byte[] pcMode=requestUsbSysEx(new byte[]{0x52,0x00,0x6E,0x52},1500);
+            if(pcMode==null){usbStatus="G3n INFO OK — PC MODE ACK MISSING";return false;}
             sendUsbMidiSysEx(new byte[]{0x52,0x00,0x6E,0x33});
-            midiBank=0; midiProgram=-1;
-            long until=System.currentTimeMillis()+700;
+            midiBank=0;midiProgram=-1;
+            long until=System.currentTimeMillis()+600;
             byte[] packet=new byte[64];
-            while(System.currentTimeMillis()<until && usbConnection!=null) {
-                int n=usbConnection.bulkTransfer(usbMidiIn,packet,packet.length,100);
-                if(n<4) continue;
-                for(int p=0;p+3<n;p+=4) {
-                    int cin=packet[p]&15;
-                    int a=packet[p+1]&255, b=packet[p+2]&255, c=packet[p+3]&255;
-                    if(cin==0xB && a==0xB0 && b==32) midiBank=c;
-                    else if(cin==0xC && a==0xC0) midiProgram=b;
+            while(System.currentTimeMillis()<until&&usbConnection!=null){
+                int n=usbConnection.bulkTransfer(usbMidiIn,packet,packet.length,80);
+                if(n<4)continue;
+                for(int p=0;p+3<n;p+=4){
+                    int cin=packet[p]&15,a=packet[p+1]&255,b=packet[p+2]&255,c=packet[p+3]&255;
+                    if(cin==0xB&&a==0xB0&&b==32)midiBank=c;
+                    else if(cin==0xC&&a==0xC0)midiProgram=b;
                 }
             }
-            if(midiProgram>=0) pedalCurrentPatch=midiBank*pedalBankSize+midiProgram+1;
-            usbStatus="ZOOM PEDAL RESPONDING";
+            if(midiProgram>=0)pedalCurrentPatch=midiBank*pedalBankSize+midiProgram+1;
+            if(pedalCurrentPatch>0){selectedPatch=pedalCurrentPatch;bank=((selectedPatch-1)/3)+1;selectedSlot=(selectedPatch-1)%3;}
+            usbStatus="ZOOM G3n CONNECTED · "+pedalPatchCount+" PATCHES · MIDI PC MODE ON";
             return true;
-        } catch(Exception e) {
-            usbStatus="MIDI HANDSHAKE ERROR: "+e.getClass().getSimpleName();
-            return false;
+        }catch(Exception e){
+            usbStatus="MIDI HANDSHAKE ERROR: "+e.getClass().getSimpleName();return false;
         }
     }
 
