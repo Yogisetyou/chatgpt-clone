@@ -19,6 +19,10 @@ import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.regex.Matcher;
@@ -38,6 +42,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private JSONArray songs;
     private int transpose = 0, bank = 1, selectedPatch = 1, bpm = 120;
+    private int pedalMode = 0, selectedSlot = 0;
+    private String chordWebUrl = "";
     private boolean favoritesOnly = false;
     private long lastTapTime = 0;
     private final boolean[] stompOn = {false,false,false};
@@ -609,54 +615,97 @@ public class MainActivity extends Activity {
     private void tapTempo(){long now=System.currentTimeMillis();if(lastTapTime>0){long gap=now-lastTapTime;if(gap>=250&&gap<=2000)bpm=(int)Math.round(60000.0/gap);}lastTapTime=now;refreshCurrentScreen();}
     private void changeBank(int delta){bank=((bank-1+delta+50)%50)+1;prefs.edit().putInt("bank",bank).apply();refreshCurrentScreen();}
     private EditText unifiedSearchInput;
-    private TextView unifiedSearchStatus, unifiedPreview;
+    private TextView unifiedSearchStatus;
+    private WebView chordWebView;
     private void showLive() {
         liveScreen=true; songsScreen=false;
-        base("One-screen live","ZOOM G3n CONTROL + AUTO LYRICS & CHORD SEARCH",2);
+        base("One-screen live","G3n PEDAL CONTROL  +  SONG CHORD & LYRICS",2);
         ScrollView page=new ScrollView(this);
         LinearLayout content=column();page.addView(content);
         body.addView(page,new LinearLayout.LayoutParams(-1,-1));
-        content.addView(text("ZOOM G3n  /  PEDAL CONTROL",11,green,true));
+
+        content.addView(text("ZOOM G3n  /  PEDAL",11,green,true));
         TextView status=text("●  "+usbStatus,11,usbConnection!=null?green:0xffffbd69,true);
         pad(status,10);status.setBackground(shape(panel,15));
         LinearLayout.LayoutParams stp=new LinearLayout.LayoutParams(-1,-2);stp.topMargin=6;content.addView(status,stp);
         if(!usbDeviceLabel.isEmpty())content.addView(text(usbDeviceLabel,10,0xff9baabd,false));
         LinearLayout usbActions=row();
         usbActions.addView(button("SCAN OTG",blue,()->{scanUsb();showLive();}),new LinearLayout.LayoutParams(0,-2,1));
-        usbActions.addView(button("CONNECT / READ",green,()->{
+        usbActions.addView(button("CONNECT G3n",green,()->{
             if(usbConnection==null){toast("Connect Zoom G3n with OTG first");return;}
-            usbStatus="SENDING ZOOM SYSEX HANDSHAKE…";showLive();
-            new Thread(()->{boolean ok=connectAndReadPedal();runOnUiThread(()->{showLive();toast(ok?"Zoom G3n responded":"No valid pedal reply yet");});}).start();
+            usbStatus="CHECKING ZOOM G3n…";showLive();
+            new Thread(()->{boolean ok=connectAndReadPedal();runOnUiThread(()->{showLive();toast(ok?"G3n connected and MIDI control ready":"G3n did not complete handshake");});}).start();
         }),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams uap=new LinearLayout.LayoutParams(-1,-2);uap.topMargin=6;content.addView(usbActions,uap);
-        LinearLayout banks=row();banks.setGravity(Gravity.CENTER);
-        banks.addView(button("‹",blue,()->changeBank(-1)));
-        TextView bankView=text(String.format(java.util.Locale.US,"BANK  %02d / 50",bank),15,Color.WHITE,true);bankView.setGravity(Gravity.CENTER);
-        banks.addView(bankView,new LinearLayout.LayoutParams(0,-2,1));banks.addView(button("›",blue,()->changeBank(1)));
-        LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=8;content.addView(banks,bp);
+
+        LinearLayout modes=row();modes.setBackground(shape(panel,14));modes.setPadding(4,4,4,4);
+        TextView memory=button("MEMORY",pedalMode==0?green:blue,()->{pedalMode=0;showLive();});
+        TextView stomp=button("STOMP",pedalMode==1?green:blue,()->{pedalMode=1;showLive();});
+        modes.addView(memory,new LinearLayout.LayoutParams(0,-2,1));
+        modes.addView(stomp,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.topMargin=9;content.addView(modes,mp);
+
+        if(pedalMode==0){
+            TextView modeInfo=text("MEMORY MODE  ·  pilih patch dan bank",10,0xff9baabd,true);
+            LinearLayout.LayoutParams mip=new LinearLayout.LayoutParams(-1,-2);mip.topMargin=7;content.addView(modeInfo,mip);
+            LinearLayout banks=row();banks.setGravity(Gravity.CENTER);
+            banks.addView(button("BANK −",blue,()->changeBank(-1)),new LinearLayout.LayoutParams(0,-2,1));
+            TextView bankView=text(String.format(java.util.Locale.US,"BANK %02d / 50",bank),15,Color.WHITE,true);bankView.setGravity(Gravity.CENTER);
+            banks.addView(bankView,new LinearLayout.LayoutParams(0,-2,1));
+            banks.addView(button("BANK +",blue,()->changeBank(1)),new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=7;content.addView(banks,bp);
+            LinearLayout patches=row();patches.setGravity(Gravity.CENTER);
+            for(int i=0;i<3;i++){final int slot=i;int patchNo=(bank-1)*3+i+1;
+                TextView p=button("FS"+(i+1)+"\nPATCH "+String.format(java.util.Locale.US,"%03d",patchNo),selectedSlot==i?green:blue,()->selectMemoryPatch(slot));
+                LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(3,5,3,0);patches.addView(p,pp);
+            }
+            content.addView(patches);
+            TextView patchInfo=text("Selected patch: "+String.format(java.util.Locale.US,"%03d",selectedPatch)+"  ·  3 patches per bank",10,0xff9baabd,false);
+            LinearLayout.LayoutParams pip=new LinearLayout.LayoutParams(-1,-2);pip.topMargin=5;content.addView(patchInfo,pip);
+        }else{
+            TextView modeInfo=text("STOMP MODE  ·  effect switches in the current patch",10,0xff9baabd,true);
+            LinearLayout.LayoutParams mip=new LinearLayout.LayoutParams(-1,-2);mip.topMargin=7;content.addView(modeInfo,mip);
+            LinearLayout fs=row();fs.setGravity(Gravity.CENTER);
+            for(int i=0;i<3;i++){final int n=i;TextView f=button((stompOn[i]?"● ON":"○ OFF")+"\nEFFECT "+(i+1),stompOn[i]?green:blue,()->toggleStomp(n));LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMargins(3,5,3,0);fs.addView(f,fp);}
+            content.addView(fs);
+            TextView stompNote=text("Effect ON/OFF uses the current patch data over USB SysEx. Keep the pedal connected and in STOMP mode.",9,0xff9baabd,false);
+            LinearLayout.LayoutParams snp=new LinearLayout.LayoutParams(-1,-2);snp.topMargin=5;content.addView(stompNote,snp);
+        }
+
         LinearLayout tempo=row();TextView bpmView=text("TAP TEMPO  ·  "+bpm+" BPM",12,green,true);bpmView.setGravity(Gravity.CENTER);
         tempo.addView(bpmView,new LinearLayout.LayoutParams(0,-2,2));tempo.addView(button("TAP",blue,()->tapTempo()),new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=5;content.addView(tempo,tp);
-        LinearLayout fs=row();fs.setGravity(Gravity.CENTER);
-        for(int i=0;i<3;i++){final int n=i;TextView f=button((stompOn[i]?"● ":"○ ")+"FS"+(i+1),stompOn[i]?green:blue,()->toggleStomp(n));LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,-2,1);fp.setMargins(3,5,3,0);fs.addView(f,fp);}content.addView(fs);
-        TextView warning=text("Bank / stomp controls are UI-side for now; physical patch and footswitch commands still need G3n protocol verification.",9,0xff9baabd,false);
-        LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(-1,-2);wp.topMargin=5;content.addView(warning,wp);
-        View line=new View(this);line.setBackgroundColor(0xff344253);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,1);lp.topMargin=11;lp.bottomMargin=9;content.addView(line,lp);
-        content.addView(text("FIND ANY SONG  /  LYRICS + CHORDS",12,green,true));
-        content.addView(text("One search checks multiple lyric catalogues and looks for a matching guitar chord sheet automatically.",10,0xff9baabd,false));
-        unifiedSearchInput=edit("Song title — artist / band",1);unifiedSearchInput.setSingleLine(true);unifiedSearchInput.setText(onlineSearchText);
-        LinearLayout.LayoutParams sip=new LinearLayout.LayoutParams(-1,-2);sip.topMargin=6;content.addView(unifiedSearchInput,sip);
-        TextView go=button(onlineSearching?"SEARCHING…":"SEARCH LYRICS + CHORDS",blue,()->{
-            String q=unifiedSearchInput.getText().toString().trim();if(q.isEmpty()){toast("Type a song title or artist");return;}
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=7;content.addView(tempo,tp);
+
+        View line=new View(this);line.setBackgroundColor(0xff344253);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,1);lp.topMargin=12;lp.bottomMargin=10;content.addView(line,lp);
+        content.addView(text("SEARCH SONG  /  CHORD + LYRICS",12,green,true));
+        content.addView(text("Cari judul lagu atau nama band. Kalau nama band, tampilkan daftar lagu supaya lu pilih lagu yang benar—bukan asal ambil lagu random.",10,0xff9baabd,false));
+        unifiedSearchInput=edit("Judul lagu atau nama band",1);unifiedSearchInput.setSingleLine(true);unifiedSearchInput.setText(onlineSearchText);
+        LinearLayout.LayoutParams sip=new LinearLayout.LayoutParams(-1,-2);sip.topMargin=7;content.addView(unifiedSearchInput,sip);
+        TextView go=button("SEARCH CHORD + LYRICS",blue,()->{
+            String q=unifiedSearchInput.getText().toString().trim();if(q.isEmpty()){toast("Masukkan judul lagu atau nama band");return;}
             onlineSearchText=q;searchOnlineSongs(q);
         });
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(-1,-2);gp.topMargin=6;content.addView(go,gp);
         unifiedSearchStatus=text(onlineSearchStatus,10,0xff9baabd,false);
         LinearLayout.LayoutParams usp=new LinearLayout.LayoutParams(-1,-2);usp.topMargin=6;content.addView(unifiedSearchStatus,usp);
-        unifiedPreview=text(onlinePreviewText.isEmpty()?"Your combined lyrics + chord preview will appear here after one search.":onlinePreviewText,14,Color.WHITE,false);
-        unifiedPreview.setLineSpacing(4,1.04f);pad(unifiedPreview,13);unifiedPreview.setBackground(shape(panel,16));
-        LinearLayout.LayoutParams prp=new LinearLayout.LayoutParams(-1,-2);prp.topMargin=7;prp.bottomMargin=18;content.addView(unifiedPreview,prp);
-        if(!onlineSearchTitle.isEmpty()){TextView save=button("SAVE THIS RESULT OFFLINE",green,()->saveOnlineResult());LinearLayout.LayoutParams sv=new LinearLayout.LayoutParams(-1,-2);sv.bottomMargin=16;content.addView(save,sv);}
+        chordWebView=new WebView(this);
+        chordWebView.setBackgroundColor(panel);
+        WebSettings ws=chordWebView.getSettings();ws.setJavaScriptEnabled(true);ws.setDomStorageEnabled(true);ws.setLoadsImagesAutomatically(true);ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        chordWebView.setWebChromeClient(new WebChromeClient());
+        chordWebView.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,String url){
+                return false;
+            }
+            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){
+                chordWebUrl=url;
+                onlineSearchStatus="ChordTela preview loaded — choose the exact song if the search returns several matches.";
+                if(unifiedSearchStatus!=null)unifiedSearchStatus.setText(onlineSearchStatus);
+            }
+        });
+        LinearLayout.LayoutParams wvp=new LinearLayout.LayoutParams(-1,620);
+        wvp.topMargin=8;wvp.bottomMargin=18;content.addView(chordWebView,wvp);
+        if(!chordWebUrl.isEmpty())chordWebView.loadUrl(chordWebUrl);
+        else chordWebView.loadDataWithBaseURL(null,"<html><body style='background:#141c28;color:#9baabd;font-family:sans-serif;padding:24px'>Hasil pencarian chord dan lirik akan muncul di sini.</body></html>","text/html","UTF-8",null);
     }
 
     private void showPerformance() {
