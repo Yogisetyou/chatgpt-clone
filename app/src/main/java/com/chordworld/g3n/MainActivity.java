@@ -188,6 +188,7 @@ public class MainActivity extends Activity {
         if (body!=null) showRemote();
     }
     private void closeUsbMidi() {
+        stopPedalTuner();
         if (usbConnection!=null) {
             try { if (usbMidiInterface!=null) usbConnection.releaseInterface(usbMidiInterface); } catch(Exception ignored) {}
             try { usbConnection.close(); } catch(Exception ignored) {}
@@ -349,7 +350,6 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        stopPedalTuner();
         closeUsbMidi();
         if (usbReceiver!=null) try { unregisterReceiver(usbReceiver); } catch(Exception ignored) {}
         super.onDestroy();
